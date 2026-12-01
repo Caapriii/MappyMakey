@@ -2,3 +2,5 @@
 .env
 .venv/
 .env
+.agents
+.agents/.agents/

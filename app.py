@@ -1,5 +1,6 @@
 import streamlit as st
 import folium
+import requests
 from streamlit_folium import st_folium
 from routing import geocode, get_route
 from Garages import plan_fuel_stops
@@ -31,7 +32,17 @@ if plan:
                 route = get_route(a, b)
                 route["start"] = a
                 route["end"] = b
-                route["stops"] = plan_fuel_stops(route["points"], tank_size * economy)
+                try:
+                    fuel_plan = plan_fuel_stops(
+                        route["points"],
+                        tank_size * economy,
+                    )
+                except (requests.RequestException, ValueError) as e:
+                    route["stops"] = []
+                    route["fuel_plan_error"] = str(e)
+                else:
+                    route["stops"] = fuel_plan["stops"]
+                    route["fuel_failure"] = fuel_plan["failure"]
                 route["tank_size"] = tank_size
                 route["economy"] = economy
                 st.session_state["route"] = route  # remember it between re-runs
@@ -48,12 +59,67 @@ if route:
         st.metric("Fuel needed", f"{route['distance_km'] / route['economy']:.0f} L")
         if route["stops"]:
             st.metric("Fuel stops", len(route["stops"]))
+        if route.get("fuel_plan_error"):
+            st.warning(
+                f"The route was found, but fuel planning failed: "
+                f"{route['fuel_plan_error']}",
+                title="Fuel planning unavailable",
+            )
+        elif route.get("fuel_failure"):
+            failure = route["fuel_failure"]
+            st.warning(
+                f"No route-relevant fuel station was found within usable range "
+                f"after route km {failure['current_km']:.0f}. The highlighted "
+                f"route ends near km {failure['range_limit_km']:.0f}.",
+                title="Fuel gap detected",
+            )
+            if failure["nearest_stations"]:
+                st.write("Nearest stations to the fuel-range limit")
+                for station in failure["nearest_stations"]:
+                    st.caption(
+                        f"{station['name']} — "
+                        f"{station['distance_km']:.1f} km away"
+                    )
+            else:
+                st.info("Geoapify returned no nearby fuel stations.")
 
 m = folium.Map(location=[-29.0, 25.0], zoom_start=6)
 if route:
     folium.Marker(route["start"], tooltip="Start").add_to(m)
     folium.Marker(route["end"], tooltip="Destination").add_to(m)
-    folium.PolyLine(route["points"], weight=5).add_to(m)
+    if route.get("fuel_failure"):
+        failure = route["fuel_failure"]
+        folium.PolyLine(
+            route["points"],
+            color="gray",
+            dash_array="8, 8",
+            opacity=0.6,
+            weight=3,
+            tooltip="Route beyond the available fuel range",
+        ).add_to(m)
+        folium.PolyLine(
+            failure["reachable_points"],
+            color="blue",
+            weight=5,
+            tooltip="Route within the available fuel range",
+        ).add_to(m)
+        folium.Marker(
+            failure["point"],
+            tooltip=f"Usable fuel range ends near km {failure['range_limit_km']:.0f}",
+            icon=folium.Icon(color="orange", icon="info-sign", prefix="glyphicon"),
+        ).add_to(m)
+        for station in failure["nearest_stations"]:
+            folium.Marker(
+                [station["lat"], station["lon"]],
+                tooltip=station["name"],
+                popup=(
+                    f"{station['name']} - "
+                    f"{station['distance_km']:.1f} km from the fuel-range limit"
+                ),
+                icon=folium.Icon(color="orange", icon="tint", prefix="fa"),
+            ).add_to(m)
+    else:
+        folium.PolyLine(route["points"], weight=5).add_to(m)
     for stop in route["stops"]:
         folium.Marker(
             [stop["lat"], stop["lon"]],
