@@ -1,0 +1,4 @@
+[server]
+# Bind to localhost so the app (and the API keys it uses) aren't reachable
+# from the local network. Change to "0.0.0.0" only if you add authentication.
+address = "127.0.0.1"
