@@ -43,6 +43,7 @@ def test_get_route_passes_ordered_waypoints(mock_post):
             [31.0, -28.0],
         ],
         "radiuses": [routing.SNAP_RADIUS_M] * 4,
+        "instructions": True,
     }
     assert mock_post.call_args.args[0] == DIRECTIONS_URL
     assert route["points"] == [
@@ -50,6 +51,46 @@ def test_get_route_passes_ordered_waypoints(mock_post):
         (-26.0, 29.0),
         (-27.0, 30.0),
         (-28.0, 31.0),
+    ]
+
+
+@patch("routing.requests.post")
+def test_get_route_passes_avoid_polygons_and_reads_step_names(mock_post):
+    response = Mock()
+    response.json.return_value = {
+        "features": [
+            {
+                "geometry": {
+                    "coordinates": [[28.0, -25.0], [28.5, -25.5], [29.0, -26.0]]
+                },
+                "properties": {
+                    "summary": {"distance": 2000, "duration": 900},
+                    "segments": [
+                        {
+                            "steps": [
+                                {"name": "N1", "way_points": [0, 1]},
+                                {"name": "", "way_points": [1, 2]},
+                                {"name": "M1", "way_points": [1, 2]},
+                            ]
+                        }
+                    ],
+                },
+            }
+        ]
+    }
+    mock_post.return_value = response
+    polygons = {
+        "type": "MultiPolygon",
+        "coordinates": [[[[28.0, -25.0], [28.1, -25.0], [28.1, -25.1], [28.0, -25.0]]]],
+    }
+
+    route = get_route((-25.0, 28.0), (-26.0, 29.0), avoid_polygons=polygons)
+
+    body = mock_post.call_args.kwargs["json"]
+    assert body["options"] == {"avoid_polygons": polygons}
+    assert route["steps"] == [
+        {"name": "N1", "start": 0, "end": 1},
+        {"name": "M1", "start": 1, "end": 2},
     ]
 
 

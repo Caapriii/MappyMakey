@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -6,6 +7,7 @@ import requests
 from streamlit.testing.v1 import AppTest
 
 from alternatives import ALT_RADIUS_KM
+from incidents import normalize_item
 from links import station_url, trip_url
 
 APP_SCRIPT = Path(__file__).resolve().parent.parent / "app.py"
@@ -281,6 +283,7 @@ def test_fuel_plan_flows_through_the_corridor_search():
         patch("routing.get_route", return_value=routed),
         patch("Garages.stations_along_route", return_value=stations),
         patch("Garages.get_fuel_station_details", return_value=[details]),
+        patch("incidents.fetch_incidents", return_value=[]),
     ):
         app.run()
         app.text_input[0].set_value("Sinoville")
@@ -308,6 +311,7 @@ def test_fuel_timeout_keeps_the_route_and_explains_itself():
             "Garages.stations_along_route",
             side_effect=requests.Timeout("read timed out"),
         ),
+        patch("incidents.fetch_incidents", return_value=[]),
     ):
         app.run()
         app.text_input[0].set_value("Sinoville")
@@ -322,4 +326,159 @@ def test_fuel_timeout_keeps_the_route_and_explains_itself():
     assert [
         warning.proto.title for warning in app.warning
     ] == ["Fuel planning unavailable"]
+
+
+def test_live_incidents_are_attached_to_the_planned_route():
+    app = AppTest.from_file(str(APP_SCRIPT), default_timeout=60)
+    incident = normalize_item(
+        {
+            "id": "evt-1",
+            "category": "closure",
+            "roadwayName": "N1",
+            "location": "N1",
+            "region": "Gauteng",
+            "content": "Road closed for protest action.",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "verified": True,
+            "latitude": -26.0,
+            "longitude": 28.5,
+        }
+    )
+
+    routed = dict(_route())
+    routed["points"] = [
+        (-26.0, 28.0 + index * 0.005) for index in range(480)
+    ]
+
+    with (
+        patch("routing.geocode", side_effect=[(0.0, 0.0), (0.0, 2.0)]),
+        patch("routing.get_route", return_value=routed),
+        patch("Garages.stations_along_route", return_value=[]),
+        patch("incidents.fetch_incidents", return_value=[incident]),
+    ):
+        app.run()
+        app.text_input[0].set_value("Sinoville")
+        app.text_input[1].set_value("Saldanha")
+        app.sidebar.number_input[0].set_value(10)
+        app.sidebar.button[0].click().run()
+
+    assert [str(exception.value) for exception in app.exception] == []
+    incidents_on_route = app.session_state["route"]["incidents"]
+    assert [item["id"] for item in incidents_on_route] == ["evt-1"]
+    assert any(
+        "1 live traffic incident" in caption.value for caption in app.caption
+    )
+
+
+def _live_closure(lat=-26.0, lon=28.05):
+    return normalize_item(
+        {
+            "id": "evt-closure",
+            "category": "closure",
+            "roadwayName": "N1",
+            "location": "N1",
+            "region": "Gauteng",
+            "content": "Road closed for protest action.",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "verified": True,
+            "latitude": lat,
+            "longitude": lon,
+        }
+    )
+
+
+def _route_along(lat, distance_km, duration_h):
+    """A fake ORS route hugging one parallel, so incidents sit on it."""
+    return {
+        "points": [(lat, 28.0 + index * 0.005) for index in range(480)],
+        "distance_km": distance_km,
+        "duration_h": duration_h,
+        "steps": [],
+    }
+
+
+def test_a_short_live_detour_is_taken_and_explained():
+    app = AppTest.from_file(str(APP_SCRIPT), default_timeout=60)
+    plain = _route_along(-26.0, 100.0, 1.3)
+    detour = _route_along(-26.2, 112.0, 1.5)  # 12 km extra, inside the budget
+
+    with (
+        patch("routing.geocode", side_effect=[(0.0, 0.0), (0.0, 2.0)]),
+        patch("routing.get_route", side_effect=[plain, detour]),
+        patch("Garages.stations_along_route", return_value=[]),
+        patch("incidents.fetch_incidents", return_value=[_live_closure()]),
+    ):
+        app.run()
+        app.text_input[0].set_value("Sinoville")
+        app.text_input[1].set_value("Saldanha")
+        app.sidebar.button[0].click().run()
+
+    assert [str(exception.value) for exception in app.exception] == []
+    route = app.session_state["route"]
+    assert route["distance_km"] == 112.0
+    assert route["avoid_polygons"]["type"] == "MultiPolygon"
+    assert route["incident_detour"]["blockages_before"] == 1
+    assert route["incident_detour"]["blockages_after"] == 0
+    # The list describes the road actually driven, not the one we left.
+    assert route["incidents"] == []
+    assert any(
+        "Live detour: avoided 1 blockage" in caption.value
+        for caption in app.caption
+    )
+
+
+def test_a_expensive_live_detour_is_refused_and_explained():
+    app = AppTest.from_file(str(APP_SCRIPT), default_timeout=60)
+    plain = _route_along(-26.0, 100.0, 1.3)
+    far = _route_along(-27.5, 300.0, 4.5)  # 200 km extra, far past the budget
+
+    with (
+        patch("routing.geocode", side_effect=[(0.0, 0.0), (0.0, 2.0)]),
+        patch("routing.get_route", side_effect=[plain, far]),
+        patch("Garages.stations_along_route", return_value=[]),
+        patch("incidents.fetch_incidents", return_value=[_live_closure()]),
+    ):
+        app.run()
+        app.text_input[0].set_value("Sinoville")
+        app.text_input[1].set_value("Saldanha")
+        app.sidebar.button[0].click().run()
+
+    assert [str(exception.value) for exception in app.exception] == []
+    route = app.session_state["route"]
+    assert route["distance_km"] == 100.0
+    assert "avoid_polygons" not in route
+    assert route["incident_detour"]["refused"] == "budget"
+    assert route["incident_detour"]["skipped_extra_km"] == 200.0
+    assert [item["id"] for item in route["incidents"]] == ["evt-closure"]
+    assert any(
+        "Kept the direct route" in caption.value for caption in app.caption
+    )
+
+
+def test_a_trip_longer_than_the_router_allows_says_so():
+    """Hosted ORS cannot avoid areas beyond 150 km: never call, just explain."""
+    app = AppTest.from_file(str(APP_SCRIPT), default_timeout=60)
+    plain = _route_along(-26.0, 240.0, 3.0)
+
+    with (
+        patch("routing.geocode", side_effect=[(0.0, 0.0), (0.0, 2.0)]),
+        patch("routing.get_route", return_value=plain),
+        patch("Garages.stations_along_route", return_value=[]),
+        patch("incidents.fetch_incidents", return_value=[_live_closure()]),
+    ):
+        app.run()
+        app.text_input[0].set_value("Sinoville")
+        app.text_input[1].set_value("Saldanha")
+        app.sidebar.button[0].click().run()
+
+    assert [str(exception.value) for exception in app.exception] == []
+    route = app.session_state["route"]
+    assert route["distance_km"] == 240.0
+    assert route["incident_detour"]["refused"] == "too-long"
+    assert any(
+        "live rerouting is limited to" in caption.value
+        for caption in app.caption
+    )
+
+
 

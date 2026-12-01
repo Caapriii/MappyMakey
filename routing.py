@@ -17,6 +17,11 @@ DIRECTIONS_URL = "https://api.heigit.org/openrouteservice/v2/directions/driving-
 # ORS refuses to move a coordinate more than 350 m onto the road graph by
 # default, which hard-fails rural destinations and off-road stations.
 SNAP_RADIUS_M = 2000
+# Hosted ORS rejects avoid-area requests longer than this (error 2004:
+# "with avoid areas, the approximated route distance must not be greater than
+# 150000.0 meters"). A self-hosted backend (ADR 0002) has no such ceiling, so
+# set this to None when running one.
+AVOID_MAX_ROUTE_KM = 150.0
 # Street-level matches beat administrative centroids, which can land in a field.
 PREFERRED_GEOCODE_LAYERS = (
     "address",
@@ -112,13 +117,21 @@ def geocode(place):
     return lat, lon
 
 
-def get_route(start, end, waypoints=None):
-    """Get a driving route through ordered (lat, lon) waypoints."""
+def get_route(start, end, waypoints=None, avoid_polygons=None):
+    """Get a driving route through ordered (lat, lon) waypoints.
+
+    ``avoid_polygons`` is a GeoJSON Polygon/MultiPolygon (e.g. around live
+    road closures) that ORS must route around. Per-step road names are
+    returned so highway-only incidents can be placed on this route.
+    """
     locations = [start, *(waypoints or []), end]
     body = {
         "coordinates": [[lon, lat] for lat, lon in locations],
         "radiuses": [SNAP_RADIUS_M] * len(locations),
+        "instructions": True,
     }
+    if avoid_polygons:
+        body["options"] = {"avoid_polygons": avoid_polygons}
     r = requests.post(
         DIRECTIONS_URL,
         json=body,
@@ -129,8 +142,18 @@ def get_route(start, end, waypoints=None):
     feature = r.json()["features"][0]
     points = [(lat, lon) for lon, lat in feature["geometry"]["coordinates"]]  # flip for folium
     summary = feature["properties"]["summary"]
+    steps = []
+    for segment in feature["properties"].get("segments") or []:
+        for step in segment.get("steps") or []:
+            name = str(step.get("name") or "").strip()
+            way_points = step.get("way_points")
+            if name and isinstance(way_points, list) and len(way_points) == 2:
+                steps.append(
+                    {"name": name, "start": way_points[0], "end": way_points[1]}
+                )
     return {
         "points": points,
         "distance_km": summary["distance"] / 1000,
         "duration_h": summary["duration"] / 3600,
+        "steps": steps,
     }

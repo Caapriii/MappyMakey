@@ -1,0 +1,136 @@
+"""Framework-free engine behind MappyMakey.
+
+This package is the importable core: routing, fuel planning, live incidents,
+map links and (later) safety scoring. It deliberately has **no Streamlit
+dependency**, so the same code can serve the Streamlit console, a FastAPI
+backend, or plain scripts.
+
+Import from ``core`` rather than the legacy top-level modules once the backend
+lands; the top-level modules remain the implementation while the move is
+gradual.
+"""
+
+from alternatives import (
+    ALT_MAX_DETOUR_KM,
+    ALT_RADIUS_CHOICES,
+    ALT_RADIUS_KM,
+    max_fuel_leg_km,
+    nearby_alternatives,
+    reroute_with_replacement,
+    route_legs,
+    snap_stops_to_route,
+    station_key,
+)
+from Garages import (
+    cumulative_km,
+    get_fuel_station_details,
+    haversine_km,
+    nearest_route_position,
+    plan_fuel_stops,
+    stations_along_route,
+)
+from incidents import (
+    BLOCKING_CATEGORIES,
+    INCIDENT_AVOID_PASSES,
+    KNOWN_CATEGORIES,
+    TIER_CORRIDOR,
+    TIER_EXACT,
+    TIER_LANDMARK,
+    TIER_REGION,
+    avoid_blockages,
+    avoid_polygons,
+    detour_budget_km,
+    fetch_incidents,
+    incidents_near_route,
+    normalize_item,
+    place_incidents,
+    recent_incidents,
+    resolve_landmarks,
+    snap_corridor,
+)
+from links import MAX_TRIP_WAYPOINTS, station_url, trip_url
+from routing import (
+    AVOID_MAX_ROUTE_KM,
+    RoutePointUnreachable,
+    geocode,
+    get_route,
+    redact_secrets,
+)
+from . import providers, usage
+from .providers import (
+    ProviderUnavailable,
+    get_places_provider,
+    get_routing_provider,
+    get_traffic_provider,
+)
+from .safety_data import (
+    SafetyCell,
+    SafetyProvider,
+    get_provider,
+    rank_stops_by_safety,
+    reset_provider,
+    safety_band,
+    set_provider,
+)
+
+__all__ = [
+    # routing
+    "RoutePointUnreachable",
+    "geocode",
+    "get_route",
+    "redact_secrets",
+    # fuel
+    "plan_fuel_stops",
+    "stations_along_route",
+    "get_fuel_station_details",
+    "cumulative_km",
+    "haversine_km",
+    "nearest_route_position",
+    "ALT_MAX_DETOUR_KM",
+    "ALT_RADIUS_CHOICES",
+    "ALT_RADIUS_KM",
+    "max_fuel_leg_km",
+    "nearby_alternatives",
+    "reroute_with_replacement",
+    "route_legs",
+    "snap_stops_to_route",
+    "station_key",
+    # incidents
+    "TIER_EXACT",
+    "TIER_LANDMARK",
+    "TIER_CORRIDOR",
+    "TIER_REGION",
+    "BLOCKING_CATEGORIES",
+    "KNOWN_CATEGORIES",
+    "INCIDENT_AVOID_PASSES",
+    "avoid_blockages",
+    "avoid_polygons",
+    "detour_budget_km",
+    "fetch_incidents",
+    "incidents_near_route",
+    "normalize_item",
+    "place_incidents",
+    "recent_incidents",
+    "resolve_landmarks",
+    "snap_corridor",
+    "AVOID_MAX_ROUTE_KM",
+    # providers and accounting
+    "providers",
+    "usage",
+    "ProviderUnavailable",
+    "get_routing_provider",
+    "get_places_provider",
+    "get_traffic_provider",
+    # links
+    "MAX_TRIP_WAYPOINTS",
+    "station_url",
+    "trip_url",
+    # safety
+    "SafetyCell",
+    "SafetyProvider",
+    "get_provider",
+    "set_provider",
+    "reset_provider",
+    "safety_band",
+    "rank_stops_by_safety",
+]

@@ -5,7 +5,13 @@ import streamlit as st
 import folium
 import requests
 from streamlit_folium import st_folium
-from routing import RoutePointUnreachable, geocode, get_route, redact_secrets
+from routing import (
+    AVOID_MAX_ROUTE_KM,
+    RoutePointUnreachable,
+    geocode,
+    get_route,
+    redact_secrets,
+)
 from Garages import (
     cumulative_km,
     get_fuel_station_details,
@@ -26,6 +32,15 @@ from alternatives import (
     station_key,
 )
 from links import MAX_TRIP_WAYPOINTS, station_url, trip_url
+from incidents import (
+    INCIDENT_AVOID_EXTRA_FRACTION,
+    INCIDENT_AVOID_MAX_EXTRA_KM,
+    TIER_EXACT,
+    avoid_blockages,
+    fetch_incidents,
+    place_incidents,
+    recent_incidents,
+)
 
 st.set_page_config(
     page_title="MappyMakey",
@@ -42,6 +57,20 @@ ECONOMY_UNITS = ("km/L", "L/100km")
 DEFAULT_KM_PER_L = 12.0
 MIN_KM_PER_L = 2.0
 MAX_KM_PER_L = 40.0
+
+# Live traffic incidents.
+INCIDENT_CORRIDOR_KM = 10.0
+INCIDENT_FRESH_MINUTES = 120
+INCIDENT_COLORS = {
+    "closure": "#b71c1c",
+    "fatal_crash": "#b71c1c",
+    "crash": "#e65100",
+    "accident": "#e65100",
+    "protest": "#6a1b9a",
+    "hazard": "#f9a825",
+    "roadworks": "#455a64",
+    "traffic": "#1565c0",
+}
 
 # Google-branded styling for the single link button in the stop panel. Scoped
 # to its widget key so no other element is affected.
@@ -91,9 +120,9 @@ def _cached_geocode(place):
 
 
 @st.cache_data(ttl=DAY_SECONDS, max_entries=256, show_spinner=False)
-def _cached_route(start, end, waypoints=()):
-    """Directions are keyed by the ordered waypoint list."""
-    return get_route(start, end, waypoints=list(waypoints))
+def _cached_route(start, end, waypoints=(), avoid=None):
+    """Directions are keyed by the ordered waypoint list and avoid polygons."""
+    return get_route(start, end, waypoints=list(waypoints), avoid_polygons=avoid)
 
 
 @st.cache_data(ttl=DAY_SECONDS, max_entries=16, show_spinner=False)
@@ -120,6 +149,12 @@ def _corridor_stations(points):
 def _cached_station_details(station):
     """Tags and amenities are per station, so reuse them across plans."""
     return get_fuel_station_details([station])[0]
+
+
+@st.cache_data(ttl=2 * 60, max_entries=4, show_spinner=False)
+def _cached_incidents():
+    """Incidents change by the minute, so this cache is deliberately short."""
+    return fetch_incidents()
 
 
 def _known_osm_value(value):
@@ -481,6 +516,84 @@ def _clear_stop_selection():
     st.session_state["station_alternative_error"] = None
 
 
+def _incident_color(incident):
+    return INCIDENT_COLORS.get(incident.get("category"), "#607d8b")
+
+
+def _incident_summary(incident):
+    road = incident.get("road") or incident.get("region") or "Unknown road"
+    label = str(incident.get("category") or "incident").replace("_", " ").title()
+    suffix = " (approx.)" if incident.get("approx") else ""
+    return f"{label} · {road}{suffix}"
+
+
+def _incident_popup_html(incident):
+    rows = [f"<strong>{escape(_incident_summary(incident))}</strong>"]
+    if incident.get("content"):
+        rows.append(escape(incident["content"]))
+    if incident.get("timestamp"):
+        rows.append(escape(incident["timestamp"]))
+    return "<br>".join(rows)
+
+
+def _with_live_incidents(route, start, end, show, avoid):
+    """Attach live incidents to the route and, if asked, route around them.
+
+    With ``avoid`` the route is rebuilt around the blockages on the road it
+    actually takes, keeping the detour only when it stays inside the detour
+    budget, so traffic can improve the plan but never blow it up.
+    """
+    route["incidents"] = []
+    if not (show or avoid):
+        return route
+    try:
+        recent = recent_incidents(_cached_incidents(), minutes=INCIDENT_FRESH_MINUTES)
+    except (requests.RequestException, ValueError):
+        route["incidents_error"] = "Live traffic feed is unavailable right now."
+        return route
+    if not recent:
+        return route
+
+    if not avoid:
+        try:
+            route["incidents"] = place_incidents(
+                recent,
+                route["points"],
+                route.get("steps") or [],
+                corridor_km=INCIDENT_CORRIDOR_KM,
+                geocoder=_cached_geocode,
+            )
+        except Exception:
+            route["incidents_error"] = "Live incidents could not be placed."
+        return route
+
+    try:
+        planned, incidents, result = avoid_blockages(
+            route,
+            recent,
+            lambda polygons: _cached_route(start, end, avoid=polygons),
+            corridor_km=INCIDENT_CORRIDOR_KM,
+            geocoder=_cached_geocode,
+            max_route_km=AVOID_MAX_ROUTE_KM,
+        )
+    except Exception:
+        route["incidents_error"] = "Live incidents could not be placed."
+        return route
+
+    planned["incidents"] = incidents
+    if result is None:
+        return planned
+    planned["incident_detour"] = result
+    if result["polygons"]:
+        planned["avoid_polygons"] = result["polygons"]
+    if result["error"]:
+        planned["incidents_avoid_error"] = redact_secrets(str(result["error"]))
+    if planned is not route:
+        planned["start"] = start
+        planned["end"] = end
+    return planned
+
+
 with st.sidebar:
     with st.container(border=True):
         st.subheader("Plan your trip")
@@ -539,6 +652,28 @@ with st.sidebar:
                 f"detours (capped at {ALT_MAX_DETOUR_KM:g} km)."
             ),
         )
+        show_incidents = st.checkbox(
+            "Show live incidents",
+            value=True,
+            key="show-incidents",
+            help=(
+                "Live traffic incidents on or near the route, from "
+                "trafficlive.co.za."
+            ),
+        )
+        avoid_blocked = st.checkbox(
+            "Avoid blocked roads (live)",
+            value=True,
+            key="avoid-blocked",
+            help=(
+                "Route around live closures and crashes that have a known or "
+                "approximate location, and re-check the detour for new "
+                "blockages. A detour is only taken while it costs "
+                f"{INCIDENT_AVOID_EXTRA_FRACTION:.0%} of the trip or less "
+                f"(capped at {INCIDENT_AVOID_MAX_EXTRA_KM:g} km), so it may "
+                "still lengthen the drive."
+            ),
+        )
         plan = st.button("Plan route")
     st.info(
         f"Range on a full tank: about {tank_size * economy_km_per_l:.0f} km"
@@ -558,6 +693,13 @@ if plan:
                 route = _cached_route(a, b)
                 route["start"] = a
                 route["end"] = b
+                route = _with_live_incidents(
+                    route,
+                    a,
+                    b,
+                    show_incidents,
+                    avoid_blocked,
+                )
                 route["tank_size"] = tank_size
                 route["economy"] = economy_km_per_l
                 route["fuel_corridor_incomplete"] = False
@@ -597,7 +739,12 @@ if plan:
                     routed_trip = None
                     snapped_stops = False
                     try:
-                        routed_trip = _cached_route(a, b, waypoints)
+                        routed_trip = _cached_route(
+                            a,
+                            b,
+                            waypoints,
+                            avoid=route.get("avoid_polygons"),
+                        )
                     except RoutePointUnreachable:
                         try:
                             routed_trip = _cached_route(
@@ -609,6 +756,7 @@ if plan:
                                         route["stops"],
                                     )
                                 ),
+                                avoid=route.get("avoid_polygons"),
                             )
                         except (requests.RequestException, ValueError) as e:
                             route["stop_route_error"] = redact_secrets(str(e))
@@ -695,6 +843,55 @@ if route:
             st.caption(
                 "No fuel stations with an OSM check date were found, so these "
                 "stops are unverified — confirm before relying on them."
+            )
+        incidents = route.get("incidents") or []
+        if incidents:
+            approximate = sum(1 for item in incidents if item.get("approx"))
+            noun = "incident" if len(incidents) == 1 else "incidents"
+            line = f"{len(incidents)} live traffic {noun} on or near this route"
+            if approximate:
+                line += f" ({approximate} placed approximately)"
+            st.caption(line + ".")
+        detour = route.get("incident_detour")
+        if detour:
+            avoided = detour["blockages_before"] - detour["blockages_after"]
+            if avoided > 0:
+                noun = "blockage" if avoided == 1 else "blockages"
+                st.caption(
+                    f"Live detour: avoided {avoided} {noun} "
+                    f"(+{detour['extra_km']:.0f} km, "
+                    f"+{detour['extra_minutes']:.0f} min)."
+                )
+            if detour["blockages_after"]:
+                noun = "blockage" if detour["blockages_after"] == 1 else "blockages"
+                st.caption(
+                    f"{detour['blockages_after']} live {noun} on this route "
+                    "could not be avoided."
+                )
+            if detour["skipped_extra_km"]:
+                st.caption(
+                    "Kept the direct route: dodging the live blockages would "
+                    f"add {detour['skipped_extra_km']:.0f} km "
+                    f"(budget {detour['budget_km']:.0f} km)."
+                )
+            elif detour["refused"] == "no-gain":
+                st.caption(
+                    "Kept the direct route: the live detour would not clear "
+                    "any extra blockage."
+                )
+            elif detour["refused"] == "too-long":
+                st.caption(
+                    "Kept the direct route: live rerouting is limited to "
+                    f"{AVOID_MAX_ROUTE_KM:g} km per trip, and this drive is "
+                    "longer."
+                )
+        if route.get("incidents_error"):
+            st.info(route["incidents_error"])
+        if route.get("incidents_avoid_error"):
+            st.warning(
+                "Couldn't reroute around live incidents; showing the normal "
+                "route instead.",
+                title="Live avoidance unavailable",
             )
         if route.get("fuel_corridor_incomplete"):
             st.caption(
@@ -866,6 +1063,28 @@ if route:
             tooltip=_station_tooltip(stop, f"Route km {stop['km']:.1f}"),
             icon=folium.Icon(color="red", icon="tint", prefix="fa"),
         ).add_to(m)
+    if show_incidents:
+        for incident in route.get("incidents") or []:
+            if incident.get("lat") is None or incident.get("lon") is None:
+                continue
+            color = _incident_color(incident)
+            folium.CircleMarker(
+                [incident["lat"], incident["lon"]],
+                radius=8,
+                color=color,
+                weight=2,
+                dash_array=None
+                if incident.get("tier") == TIER_EXACT
+                else "4, 3",
+                fill=True,
+                fill_color=color,
+                fill_opacity=0.75,
+                tooltip=escape(_incident_summary(incident)),
+                popup=folium.Popup(
+                    _incident_popup_html(incident),
+                    max_width=320,
+                ),
+            ).add_to(m)
 
 if selected_stop is not None:
     station_lat = float(selected_stop["lat"])
