@@ -1,43 +1,55 @@
-"""TomTom Orbis adapters — scaffolded, deliberately not wired yet.
+"""TomTom Orbis adapters, coded against payloads verified live on 2026-12-01.
 
-ADR 0005 gates this code on the spike (tools/spike_orbis.py):
+Evidence lives in `var/spike/` (route.json, incidents.json, suggest.json,
+details.json) and in the gate table of ADR 0005. Four constraints came out of
+that spike and shape this module:
 
-* **G1** Orbis routing returns guidance instructions and delay sections.
-* **G2** `avoidAreas` (box shape) is accepted, with documented caps. If it is
-  not, arbitrary-polygon avoidance stays on ORS and TomTom serves traffic only.
-* **G3** Incidents bbox query returns SA incidents with `iconCategory`.
-* **G4** Places Suggest/Discover resolves SA town/street/address queries.
-
-Until those pass, every method raises instead of shipping unverified HTTP: a
-clear failure beats a silently wrong route. Endpoints below are the Orbis
-generation only, because the legacy family is being deprecated.
-
-Request shapes to implement once G1–G4 pass (from the Orbis v3 docs):
-
-    POST https://api.tomtom.com/maps/orbis/routing/routes/calculate?apiVersion=3
-    Headers: TomTom-Api-Version: 3, TomTom-Api-Key, Attributes: routes
-    Body: {routePlanningLocations: {origin, destination}, legs: [...],
-           routeType: "fastest", avoid: {tollRoads, motorways, ferries}}
+* ``Attributes`` is a mandatory header and accepts top-level names only;
+* instruction guidance is opt-in (`guidance` + `instructionPhonetics`);
+* incidents bboxes are capped at 10,000 km², so the route is sampled as a
+  corridor of small boxes rather than one rectangle;
+* Orbis v3 cannot avoid polygons, so those requests fall through to ORS
+  (the dual-router decision in ADR 0005).
 """
 
+import math
 import os
 
-from .base import ProviderUnavailable
+import requests
+
+from incidents import BLOCKING_CATEGORIES
+from .base import ProviderUnavailable, timed
+from .ors import ORSRoutingProvider
 
 API_KEY_ENV = "TOMTOM_API_KEY"
 ROUTING_URL = "https://api.tomtom.com/maps/orbis/routing/routes/calculate"
-PLACES_SUGGEST_URL = "https://api.tomtom.com/maps/orbis/places/suggest"
-PLACES_DISCOVER_URL = "https://api.tomtom.com/maps/orbis/places/discover"
-PLACES_GEOCODE_URL = "https://api.tomtom.com/maps/orbis/geocoding/geocode"
-TRAFFIC_INCIDENTS_URL = (
-    "https://api.tomtom.com/traffic/services/5/incidentDetails"
-)
+SUGGEST_URL = "https://api.tomtom.com/maps/orbis/places/suggest"
+DETAILS_URL = "https://api.tomtom.com/maps/orbis/places/details"
+INCIDENTS_URL = "https://api.tomtom.com/traffic/services/5/incidentDetails"
+TIMEOUT_S = (10, 45)
+API_VERSION = "3"
+# ±0.05° is ~110 km², far under the 10,000 km² bbox ceiling, so sampling the
+# corridor is always legal and never wasteful.
+CORRIDOR_PAD_DEG = 0.05
+MAX_CORRIDOR_BOXES = 8
 
-SPIKE_GATE_MESSAGE = (
-    "TomTom adapter is gated on spike gates G1-G4 (ADR 0005). Run "
-    "tools/spike_orbis.py with TOMTOM_API_KEY set, record the gate results, "
-    "then implement the adapter against the verified payloads."
-)
+# TomTom iconCategory -> engine category. 8 (road closed) and 1 (accident) are
+# the blocking ones; everything else informs the map without moving the route.
+ICON_CATEGORIES = {
+    0: "traffic",
+    1: "accident",
+    2: "hazard",
+    3: "hazard",
+    4: "hazard",
+    5: "hazard",
+    6: "traffic",
+    7: "hazard",
+    8: "closure",
+    9: "roadworks",
+    10: "hazard",
+    11: "hazard",
+    14: "hazard",
+}
 
 
 def api_key():
@@ -48,8 +60,62 @@ def api_key():
     return key
 
 
+def _headers(attributes):
+    return {
+        "TomTom-Api-Key": api_key(),
+        "TomTom-Api-Version": API_VERSION,
+        "Attributes": attributes,
+    }
+
+
+def _raise(response, service):
+    """Turn TomTom's error envelope into a message worth logging."""
+    if response.ok:
+        return
+    try:
+        detail = (response.json().get("detailedError") or {}).get("message")
+    except ValueError:
+        detail = response.text[:200]
+    raise requests.HTTPError(
+        f"{service} returned HTTP {response.status_code}: "
+        f"{detail or 'no details'}"
+    )
+
+
+def _point(lat, lon):
+    return {"type": "Point", "coordinates": [lon, lat]}
+
+
+def _nearest_index(points, lat, lon):
+    best, best_distance = 0, float("inf")
+    for index, (point_lat, point_lon) in enumerate(points):
+        distance = (point_lat - lat) ** 2 + (point_lon - lon) ** 2
+        if distance < best_distance:
+            best, best_distance = index, distance
+    return best
+
+
+def _road_label(instruction):
+    """Best road name for corridor snapping: shield first ('M45'), then name."""
+    info = instruction.get("nextRoadInformation") or {}
+    for shield in info.get("roadShields") or []:
+        text = (shield.get("roadNumber") or {}).get("text")
+        if text:
+            return str(text)
+    for name in info.get("roadNames") or []:
+        text = (name.get("identifier") or {}).get("text")
+        if text:
+            return str(text)
+    return str(instruction.get("message") or "")
+
+
 class TomTomRoutingProvider:
-    """Traffic-aware routing with structured delay sections."""
+    """Traffic-aware routing with guidance, falling back to ORS for avoid areas.
+
+    Dual-router (ADR 0005): Orbis v3 has no polygon avoidance and waypoint
+    support is unverified, so those two cases are handed to ORS rather than
+    failing. Everything else gets live traffic and turn instructions.
+    """
 
     name = "tomtom"
     supports_traffic = True
@@ -63,29 +129,245 @@ class TomTomRoutingProvider:
         use_traffic=True,
         plan_id=None,
     ):
-        api_key()
-        raise ProviderUnavailable(SPIKE_GATE_MESSAGE)
+        if avoid_polygons or waypoints:
+            return ORSRoutingProvider().route(
+                start,
+                end,
+                waypoints=waypoints,
+                avoid_polygons=avoid_polygons,
+                use_traffic=False,
+                plan_id=plan_id,
+            )
+        body = self._body(start, end, use_traffic)
+        response = timed(
+            self.name,
+            "routing",
+            lambda: requests.post(
+                ROUTING_URL,
+                headers=_headers("routes"),
+                json=body,
+                timeout=TIMEOUT_S,
+            ),
+            unit_kind="route",
+            plan_id=plan_id,
+        )
+        _raise(response, "TomTom routing")
+        return self._parse(response.json())
+
+    @staticmethod
+    def _body(start, end, use_traffic):
+        body = {
+            "routePlanningLocations": {
+                "origin": _point(*start),
+                "destination": _point(*end),
+            },
+            "travelMode": "car",
+            "guidance": "instructions",
+            # Mandatory whenever guidance is requested.
+            "instructionPhonetics": "ipa",
+        }
+        if not use_traffic:
+            body["traffic"] = False
+        return body
+
+    @staticmethod
+    def _parse(payload):
+        routes = payload.get("routes") or []
+        if not routes:
+            raise ValueError("TomTom routing returned no routes")
+        route = routes[0]
+        points = []
+        for leg in route.get("legs") or []:
+            for lon, lat in (leg.get("path") or {}).get("coordinates") or []:
+                points.append((float(lat), float(lon)))
+        if len(points) < 2:
+            raise ValueError("TomTom routing returned no usable geometry")
+        instructions = route.get("instructions") or []
+        summary = route.get("summary") or {}
+        duration = float(summary.get("travelDurationInSeconds") or 0.0)
+        return {
+            "points": points,
+            "distance_km": float(summary.get("lengthInMeters") or 0.0) / 1000,
+            "duration_h": duration / 3600,
+            "steps": _steps(points, instructions),
+            "instructions": instructions,
+            "traffic_delay_s": float(
+                summary.get("trafficDelayDurationInSeconds") or 0.0
+            ),
+        }
+
+
+def _steps(points, instructions):
+    """Spans between consecutive maneuvers, so corridor snapping still works."""
+    stops = []
+    for instruction in instructions:
+        coordinates = (instruction.get("maneuverPoint") or {}).get(
+            "coordinates"
+        )
+        if not coordinates:
+            continue
+        index = _nearest_index(points, coordinates[1], coordinates[0])
+        stops.append((index, _road_label(instruction)))
+    steps = []
+    for (start, name), (end, _) in zip(stops, stops[1:]):
+        if end > start:
+            steps.append({"name": name, "start": start, "end": end})
+    return steps
 
 
 class TomTomPlacesProvider:
-    """Suggest/Discover/Geocode for town, street and address queries."""
+    """Suggest for as-you-type, Details for coordinates (Suggest has none)."""
 
     name = "tomtom"
 
-    def geocode(self, text, plan_id=None):
-        api_key()
-        raise ProviderUnavailable(SPIKE_GATE_MESSAGE)
-
     def suggest(self, text, limit=5, plan_id=None):
-        api_key()
-        raise ProviderUnavailable(SPIKE_GATE_MESSAGE)
+        response = timed(
+            self.name,
+            "places_suggest",
+            lambda: requests.post(
+                SUGGEST_URL,
+                headers=_headers("results"),
+                json={"query": str(text)},
+                timeout=TIMEOUT_S,
+            ),
+            unit_kind="geocode",
+            plan_id=plan_id,
+        )
+        _raise(response, "TomTom places suggest")
+        return [
+            {
+                "name": str(result.get("title") or ""),
+                "type": str(result.get("type") or ""),
+                "area_type": str(result.get("areaType") or ""),
+                "id": str(result.get("id") or ""),
+                "more": result.get("more") or {},
+            }
+            for result in (response.json().get("results") or [])[:limit]
+        ]
+
+    def geocode(self, text, plan_id=None):
+        suggestions = self.suggest(text, limit=1, plan_id=plan_id)
+        if not suggestions:
+            return None
+        position = self._details(suggestions[0], plan_id=plan_id)
+        if not position:
+            return None
+        return (position[1], position[0])  # the engine stores (lat, lon)
+
+    def _details(self, suggestion, plan_id=None):
+        arguments = {
+            item.get("parameter"): item.get("argument")
+            for item in (suggestion.get("more") or {}).get("pathParameters")
+            or []
+        }
+        kind, identifier = arguments.get("type"), arguments.get("id")
+        if not kind or not identifier:
+            return None
+        response = timed(
+            self.name,
+            "places_details",
+            lambda: requests.get(
+                f"{DETAILS_URL}/{kind}/{identifier}",
+                headers=_headers("position"),
+                timeout=TIMEOUT_S,
+            ),
+            unit_kind="geocode",
+            plan_id=plan_id,
+        )
+        _raise(response, "TomTom places details")
+        coordinates = (response.json().get("position") or {}).get("coordinates")
+        return coordinates or None
 
 
 class TomTomTrafficProvider:
-    """Flow-backed incidents (South Africa is covered for flow and incidents)."""
+    """Incidents along a corridor of small boxes (the API caps bbox area)."""
 
     name = "tomtom"
 
-    def incidents(self, plan_id=None):
-        api_key()
-        raise ProviderUnavailable(SPIKE_GATE_MESSAGE)
+    def incidents(self, route_points=None, plan_id=None):
+        boxes = _corridor_boxes(route_points or [])
+        if not boxes:
+            return []
+        fields = (
+            "{incidents{type,geometry{type,coordinates},"
+            "properties{id,iconCategory,magnitudeOfDelay,delay,from,to}}}"
+        )
+        found, seen = [], set()
+        for bbox in boxes:
+            response = timed(
+                self.name,
+                "traffic_incidents",
+                lambda bbox=bbox: requests.get(
+                    INCIDENTS_URL,
+                    headers={"TomTom-Api-Key": api_key()},
+                    params={
+                        "bbox": bbox,
+                        "fields": fields,
+                        "timeValidityFilter": "present",
+                        "language": "en-GB",
+                    },
+                    timeout=TIMEOUT_S,
+                ),
+                plan_id=plan_id,
+            )
+            _raise(response, "TomTom traffic incidents")
+            for incident in response.json().get("incidents") or []:
+                item = _incident(incident)
+                if item and item["id"] not in seen:
+                    seen.add(item["id"])
+                    found.append(item)
+        return found
+
+
+def _corridor_boxes(points, limit=MAX_CORRIDOR_BOXES):
+    """Small bboxes spread along the route, never one giant rectangle."""
+    if not points:
+        return []
+    step = max(1, len(points) // limit)
+    boxes = []
+    for lat, lon in points[::step][:limit]:
+        boxes.append(
+            "{:.5f},{:.5f},{:.5f},{:.5f}".format(
+                lon - CORRIDOR_PAD_DEG,
+                lat - CORRIDOR_PAD_DEG,
+                lon + CORRIDOR_PAD_DEG,
+                lat + CORRIDOR_PAD_DEG,
+            )
+        )
+    return boxes
+
+
+def _incident(incident):
+    """Map one TomTom incident into the engine's normalised shape."""
+    properties = incident.get("properties") or {}
+    geometry = incident.get("geometry") or {}
+    coordinates = geometry.get("coordinates") or []
+    if not coordinates:
+        return None
+    if geometry.get("type") == "LineString":
+        lon, lat = coordinates[len(coordinates) // 2]
+    else:  # a Point geometry is the pair itself, not a list of pairs
+        lon, lat = coordinates
+    category = ICON_CATEGORIES.get(
+        properties.get("iconCategory"), "traffic"
+    )
+    description = str(properties.get("from") or properties.get("to") or "")
+    return {
+        "id": str(properties.get("id") or incident.get("id") or ""),
+        "category": category,
+        "road": description,
+        "region": "",
+        "direction": "",
+        "content": description,
+        "timestamp": "",
+        "verified": True,
+        "user_post": False,
+        "lat": float(lat),
+        "lon": float(lon),
+        "landmark": None,
+        "tier": "exact",
+        "approx": False,
+        "cleared": False,
+        "trusted": True,
+        "blocking": category in BLOCKING_CATEGORIES,
+    }

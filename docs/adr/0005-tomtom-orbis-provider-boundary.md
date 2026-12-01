@@ -90,7 +90,12 @@ rounded to 2 dp — enough to attribute cost, not enough to track a user.
 | **G3** SA incidents | **PASS** | 6–7 incidents across 6 route samples, `iconCategory` 6 (jam) and 9 (roadworks). Caveat: **bbox ≤ 10,000 km²**, so a long trip is sampled as a corridor of small boxes, never one big rectangle. |
 | **G4** places | **PASS** | `POST /maps/orbis/places/suggest` with `TomTom-Api-Version: 3` + `Attributes: results` headers and a JSON body accepting only `query`/`origin`; town, street and address each returned 5 results. |
 
-Cross-cutting findings worth keeping: a 1,531 km Orbis route is **1,219 geometry points vs ORS's 6,497** (≈5× leaner payload), and `Attributes` is a *mandatory* header whose nested syntax is dot/parenthesis notation (`results(address,distanceInMeters)`), not braces.
+Cross-cutting findings worth keeping: `Attributes` is a *mandatory* header whose nested
+syntax is dot/parenthesis notation (`results(address,distanceInMeters)`), not braces;
+and the live adapter run (1,531 km Sinoville→Saldanha) returned **9,389 geometry
+points against ORS's 6,497**, so Orbis is *not* the lighter payload — the route
+response is ~308 KB. Payload discipline therefore has to come from field selection
+and from not re-requesting geometry we already hold, not from assuming a leaner vendor.
 
 ## Consequences
 - ~8 weeks (2 devs) to the mobile web MVP described above, including the

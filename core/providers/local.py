@@ -10,11 +10,14 @@ from .base import timed
 
 
 class LocalTrafficProvider:
-    """trafficlive.co.za incidents, normalised by `incidents.py`."""
+    """trafficlive.co.za incidents, normalised by `incidents.py`.
+
+    The feed publishes everything, so ``route_points`` is accepted and ignored.
+    """
 
     name = "local"
 
-    def incidents(self, plan_id=None):
+    def incidents(self, route_points=None, plan_id=None):
         return timed(
             "trafficlive",
             "feed",

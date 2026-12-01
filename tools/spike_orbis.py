@@ -350,6 +350,71 @@ def gate_g4():
     return Result("G4", ok, ", ".join(checks))
 
 
+def gate_g5():
+    """Suggest returns no coordinates: does the Details follow-up resolve them?"""
+    response, _ = _suggest_once("Sandton")
+    if not response.ok:
+        return Result("G5", False, f"suggest failed: {response.status_code}")
+    results = response.json().get("results") or []
+    if not results:
+        return Result("G5", False, "suggest returned nothing to resolve")
+    more = results[0].get("more") or {}
+    arguments = {
+        item.get("parameter"): item.get("argument")
+        for item in more.get("pathParameters") or []
+    }
+    kind = arguments.get("type")
+    identifier = arguments.get("id")
+    if not kind or not identifier:
+        return Result("G5", False, f"no details pointer in {json.dumps(more)}")
+
+    headers = {
+        "TomTom-Api-Key": API_KEY,
+        "TomTom-Api-Version": "3",
+        "Attributes": "position,address",
+    }
+    attempts = []
+    for label, url, params in (
+        (
+            "query-params",
+            "https://api.tomtom.com/maps/orbis/places/details",
+            {"type": kind, "id": identifier},
+        ),
+        (
+            "path-segments",
+            f"https://api.tomtom.com/maps/orbis/places/details/{kind}/{identifier}",
+            {},
+        ),
+    ):
+        started = time.perf_counter()
+        probe = requests.get(
+            url, headers=headers, params=params, timeout=TIMEOUT
+        )
+        _record(
+            "places_details",
+            started,
+            probe.status_code,
+            len(probe.content),
+            "geocode",
+        )
+        if probe.ok:
+            payload = probe.json()
+            _dump("details.json", payload)
+            position = payload.get("position") or payload.get("result", {}).get(
+                "position"
+            )
+            return Result(
+                "G5",
+                bool(position),
+                f"{label} -> 200, position={json.dumps(position)[:80]}",
+            )
+        attempts.append(
+            f"{label}: {probe.status_code} "
+            f"{probe.text[:70].replace(chr(10), ' ')}"
+        )
+    return Result("G5", False, " | ".join(attempts))
+
+
 def _no_key_report():
     print("TOMTOM_API_KEY is not set; nothing was sent.\n")
     print("Add it to .env (already gitignored), then re-run:")
@@ -387,6 +452,7 @@ def main(argv):
         if not any(result.gate == "G2" for result in results):
             results.append(gate_g2(origin, destination))
     results.append(gate_g4())
+    results.append(gate_g5())
 
     print("\n=== TomTom Orbis spike ===")
     for result in results:

@@ -92,5 +92,5 @@ class TrafficProvider(Protocol):
 
     name: str
 
-    def incidents(self, plan_id=None):
-        """Every current incident, each with category/tier/placement fields."""
+    def incidents(self, route_points=None, plan_id=None):
+        """Current incidents; providers that need an area take the route."""
