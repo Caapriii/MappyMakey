@@ -24,9 +24,12 @@ def geocode(place):
     return lat, lon
 
 
-def get_route(start, end):
-    """Get a driving route between two (lat, lon) points."""
-    body = {"coordinates": [[start[1], start[0]], [end[1], end[0]]]}  # lon, lat order
+def get_route(start, end, waypoints=None):
+    """Get a driving route through ordered (lat, lon) waypoints."""
+    locations = [start, *(waypoints or []), end]
+    body = {
+        "coordinates": [[lon, lat] for lat, lon in locations],
+    }
     r = requests.post(
         DIRECTIONS_URL,
         json=body,

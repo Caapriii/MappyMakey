@@ -11,6 +11,16 @@ GEOAPIFY_API_KEY = os.getenv("GEOAPI_API_KEY")
 PLACES_PAGE_SIZE = 500
 PLACES_MAX_PAGES = 10
 RANGE_TOLERANCE_KM = 2.0
+STATION_DETAILS_RADIUS_M = 200
+STATION_DETAILS_CATEGORIES = [
+    "service.vehicle.fuel",
+    "service.vehicle.car_wash",
+    "catering.restaurant",
+    "catering.fast_food",
+    "catering.cafe",
+    "amenity.toilet",
+    "commercial.convenience",
+]
 
 
 def haversine_km(a, b):
@@ -61,12 +71,21 @@ def _station_from_feature(feature):
     station_lon = properties.get("lon")
     if station_lat is None or station_lon is None:
         station_lon, station_lat = feature["geometry"]["coordinates"]
+    datasource = properties.get("datasource") or {}
+    osm_tags = (
+        datasource.get("raw", {})
+        if datasource.get("sourcename") == "openstreetmap"
+        else {}
+    )
+    if not isinstance(osm_tags, dict):
+        osm_tags = {}
 
     return {
         "name": properties.get("name") or properties.get("brand") or "Fuel station",
         "lat": station_lat,
         "lon": station_lon,
         "place_id": properties.get("place_id"),
+        "osm_tags": osm_tags,
     }
 
 
@@ -145,6 +164,220 @@ def nearest_fuel_stations(point, limit=3):
         )
         stations.append(station)
     return sorted(stations, key=lambda station: station["distance_km"])[:limit]
+
+
+def _station_point(station):
+    lat = float(station["lat"])
+    lon = float(station["lon"])
+    if (
+        not math.isfinite(lat)
+        or not math.isfinite(lon)
+        or not -90 <= lat <= 90
+        or not -180 <= lon <= 180
+    ):
+        raise ValueError("Fuel station coordinates are invalid.")
+    return lat, lon
+
+
+def _feature_point(feature):
+    properties = feature.get("properties", {})
+    lat = properties.get("lat")
+    lon = properties.get("lon")
+    if lat is not None and lon is not None:
+        return float(lat), float(lon)
+
+    coordinates = feature.get("geometry", {}).get("coordinates")
+    if coordinates:
+        return float(coordinates[1]), float(coordinates[0])
+
+    return None
+
+
+def _fuel_type_label(key):
+    labels = {
+        "octane_93": "Petrol 93",
+        "octane_95": "Petrol 95",
+        "octane_98": "Petrol 98",
+        "diesel": "Diesel",
+        "lpg": "LPG",
+        "cng": "CNG",
+        "lng": "LNG",
+        "adblue": "AdBlue",
+        "e85": "E85",
+    }
+    return labels.get(key, key.replace("_", " ").title())
+
+
+def _geoapify_nearby_features(point):
+    features = []
+    for page in range(PLACES_MAX_PAGES):
+        response = requests.post(
+            GEOAPIFY_PLACES_URL,
+            headers={"x-api-key": GEOAPIFY_API_KEY},
+            json={
+                "categories": STATION_DETAILS_CATEGORIES,
+                "filter": {
+                    "type": "circle",
+                    "lon": point[1],
+                    "lat": point[0],
+                    "radius": STATION_DETAILS_RADIUS_M,
+                },
+                "limit": PLACES_PAGE_SIZE,
+                "offset": page * PLACES_PAGE_SIZE,
+            },
+            timeout=20,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, dict) or not isinstance(
+            payload.get("features", []), list
+        ):
+            raise ValueError("Geoapify returned an invalid nearby-place response.")
+        page_features = payload.get("features", [])
+        features.extend(page_features)
+        if len(page_features) < PLACES_PAGE_SIZE:
+            return features
+
+    raise ValueError(
+        "Nearby-place search reached 5,000 results and may be incomplete."
+    )
+
+
+def _nearby_feature(feature, category, distance_m):
+    properties = feature.get("properties", {})
+    datasource = properties.get("datasource") or {}
+    raw_tags = (
+        datasource.get("raw", {})
+        if datasource.get("sourcename") == "openstreetmap"
+        else {}
+    )
+    if not isinstance(raw_tags, dict):
+        raw_tags = {}
+
+    return {
+        "name": properties.get("name") or properties.get("brand") or category,
+        "category": category,
+        "distance_m": round(distance_m),
+        "fee": raw_tags.get("fee") if category == "Public toilets" else None,
+    }
+
+
+def _nearby_category(categories):
+    if "amenity.toilet" in categories:
+        return "Public toilets"
+    if "service.vehicle.car_wash" in categories:
+        return "Car wash"
+    if "commercial.convenience" in categories:
+        return "Convenience shop"
+    if any(category.startswith("catering.restaurant") for category in categories):
+        return "Restaurant"
+    if any(category.startswith("catering.fast_food") for category in categories):
+        return "Fast food"
+    if any(category.startswith("catering.cafe") for category in categories):
+        return "Cafe"
+    if "catering.food_court" in categories:
+        return "Food court"
+    return "Nearby place"
+
+
+def _station_details(station, features):
+    point = _station_point(station)
+    tags = station.get("osm_tags", {})
+    if not isinstance(tags, dict):
+        tags = {}
+    station_found = tags.get("amenity") == "fuel"
+    nearby = []
+    fuel_candidates = []
+
+    for feature in features:
+        feature_point = _feature_point(feature)
+        if feature_point is None:
+            continue
+
+        distance_m = haversine_km(point, feature_point) * 1000
+        if distance_m > STATION_DETAILS_RADIUS_M:
+            continue
+
+        properties = feature.get("properties", {})
+        categories = properties.get("categories", [])
+        if not isinstance(categories, list):
+            continue
+        datasource = properties.get("datasource") or {}
+        if datasource.get("sourcename") != "openstreetmap":
+            continue
+        if "service.vehicle.fuel" in categories:
+            if distance_m <= 100:
+                raw_tags = datasource.get("raw", {})
+                if isinstance(raw_tags, dict) and raw_tags.get("amenity") == "fuel":
+                    fuel_candidates.append((distance_m, raw_tags))
+            continue
+
+        nearby.append((distance_m, feature, categories))
+
+    if not station_found and fuel_candidates:
+        _, tags = min(fuel_candidates, key=lambda candidate: candidate[0])
+        station_found = True
+
+    def features_for(categories):
+        matches = []
+        for distance_m, feature, feature_categories in nearby:
+            if any(
+                category == expected or category.startswith(f"{expected}.")
+                for category in feature_categories
+                for expected in categories
+            ):
+                matches.append(
+                    _nearby_feature(
+                        feature,
+                        _nearby_category(feature_categories),
+                        distance_m,
+                    )
+                )
+        return sorted(matches, key=lambda item: item["distance_m"])
+
+    return {
+        "station_found": station_found,
+        "fuel_types": [
+            {"name": _fuel_type_label(key.removeprefix("fuel:")), "value": value}
+            for key, value in tags.items()
+            if key.startswith("fuel:")
+            and key != "fuel:discount"
+            and not key.startswith("fuel:discount:")
+        ],
+        "toilets": tags.get("toilets"),
+        "toilets_fee": tags.get("toilets:fee"),
+        "car_wash": tags.get("car_wash"),
+        "shop": tags.get("shop"),
+        "nearby_food": features_for(
+            {
+                "catering.restaurant",
+                "catering.fast_food",
+                "catering.cafe",
+                "catering.food_court",
+                "commercial.convenience",
+            }
+        ),
+        "nearby_toilets": features_for({"amenity.toilet"}),
+        "nearby_car_washes": features_for({"service.vehicle.car_wash"}),
+    }
+
+
+def get_fuel_station_details(stations):
+    """Fetch OSM tags and nearby amenities through Geoapify Places."""
+    if not stations:
+        return []
+    if not GEOAPIFY_API_KEY:
+        raise ValueError("GEOAPI_API_KEY is missing from .env.")
+
+    details = []
+    for station in stations:
+        details.append(
+            _station_details(
+                station,
+                _geoapify_nearby_features(_station_point(station)),
+            )
+        )
+    return details
 
 
 def _rank_nearest_stations(point, stations, limit=3):
