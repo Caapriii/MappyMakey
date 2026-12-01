@@ -112,9 +112,13 @@ def _road_label(instruction):
 class TomTomRoutingProvider:
     """Traffic-aware routing with guidance, falling back to ORS for avoid areas.
 
-    Dual-router (ADR 0005): Orbis v3 has no polygon avoidance and waypoint
-    support is unverified, so those two cases are handed to ORS rather than
-    failing. Everything else gets live traffic and turn instructions.
+    Dual-router (ADR 0005, amended): Orbis v3 has no polygon avoidance, so that
+    case is handed to ORS rather than failing. Waypoints *are* supported — as a
+    GeoJSON ``MultiPoint`` under ``routePlanningLocations.waypoints`` (verified
+    2026-12-02; a ``LineString`` is rejected with "GeoJSON type must be
+    MultiPoint", and any other shape is rejected on the value). Routing through
+    the fuel stops therefore keeps live traffic and turn instructions, which it
+    lost while every waypointed trip was delegated to ORS.
     """
 
     name = "tomtom"
@@ -129,16 +133,32 @@ class TomTomRoutingProvider:
         use_traffic=True,
         plan_id=None,
     ):
-        if avoid_polygons or waypoints:
-            return ORSRoutingProvider().route(
-                start,
-                end,
-                waypoints=waypoints,
-                avoid_polygons=avoid_polygons,
-                use_traffic=False,
-                plan_id=plan_id,
+        if avoid_polygons:
+            return self._via_ors(start, end, waypoints, avoid_polygons, plan_id)
+        try:
+            return self._request(
+                start, end, waypoints, use_traffic, plan_id
             )
-        body = self._body(start, end, use_traffic)
+        except requests.HTTPError:
+            if not waypoints:
+                raise
+            # Orbis will not snap a stop that sits off the drivable network the
+            # way ORS does (2 km radius), so a single bad waypoint would fail
+            # the whole plan. Fall back instead of losing the route.
+            return self._via_ors(start, end, waypoints, None, plan_id)
+
+    def _via_ors(self, start, end, waypoints, avoid_polygons, plan_id):
+        return ORSRoutingProvider().route(
+            start,
+            end,
+            waypoints=waypoints,
+            avoid_polygons=avoid_polygons,
+            use_traffic=False,
+            plan_id=plan_id,
+        )
+
+    def _request(self, start, end, waypoints, use_traffic, plan_id):
+        body = self._body(start, end, use_traffic, waypoints)
         response = timed(
             self.name,
             "routing",
@@ -155,12 +175,21 @@ class TomTomRoutingProvider:
         return self._parse(response.json())
 
     @staticmethod
-    def _body(start, end, use_traffic):
+    def _body(start, end, use_traffic, waypoints=()):
+        locations = {
+            "origin": _point(*start),
+            "destination": _point(*end),
+        }
+        if waypoints:
+            # MultiPoint is the only accepted shape; see the class docstring.
+            locations["waypoints"] = {
+                "type": "MultiPoint",
+                "coordinates": [
+                    [float(lon), float(lat)] for lat, lon in waypoints
+                ],
+            }
         body = {
-            "routePlanningLocations": {
-                "origin": _point(*start),
-                "destination": _point(*end),
-            },
+            "routePlanningLocations": locations,
             "travelMode": "car",
             "guidance": "instructions",
             # Mandatory whenever guidance is requested.
@@ -198,7 +227,13 @@ class TomTomRoutingProvider:
 
 
 def _steps(points, instructions):
-    """Spans between consecutive maneuvers, so corridor snapping still works."""
+    """Spans between consecutive maneuvers, so corridor snapping still works.
+
+    Each step also carries the guidance the driver should be given: TomTom
+    already returns a human sentence per maneuver (`message`) together with its
+    road type, which is what turns "N1 · 12 km in" into "Turn left onto the
+    N1". Dropping it here was throwing away data the request had paid for.
+    """
     stops = []
     for instruction in instructions:
         coordinates = (instruction.get("maneuverPoint") or {}).get(
@@ -207,11 +242,26 @@ def _steps(points, instructions):
         if not coordinates:
             continue
         index = _nearest_index(points, coordinates[1], coordinates[0])
-        stops.append((index, _road_label(instruction)))
+        stops.append(
+            {
+                "index": index,
+                "name": _road_label(instruction),
+                "instruction": str(instruction.get("message") or "").strip(),
+                "maneuver": str(instruction.get("maneuver") or "").strip(),
+            }
+        )
     steps = []
-    for (start, name), (end, _) in zip(stops, stops[1:]):
-        if end > start:
-            steps.append({"name": name, "start": start, "end": end})
+    for start, end in zip(stops, stops[1:]):
+        if end["index"] > start["index"]:
+            steps.append(
+                {
+                    "name": start["name"],
+                    "start": start["index"],
+                    "end": end["index"],
+                    "instruction": start["instruction"],
+                    "maneuver": start["maneuver"],
+                }
+            )
     return steps
 
 

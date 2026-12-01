@@ -19,6 +19,9 @@ ALT_MIN_SEPARATION_KM = 0.05
 # Extra out-and-back driving a replacement may add over the station it replaces.
 ALT_MAX_DETOUR_KM = 6.0
 ALT_LIMIT = 6
+# A stop this close behind the driver counts as passed, not pending: GPS jitter
+# and a stop just pulled out of must not send the route back for it.
+RECALC_STOP_MARGIN_KM = 1.0
 
 
 def station_key(station):
@@ -203,3 +206,80 @@ def reroute_with_replacement(route, stop_index, alternative):
         updated_route["station_details_error"] = redact_secrets(str(error))
 
     return updated_route
+
+
+def stops_ahead(stops, current_km, margin_km=RECALC_STOP_MARGIN_KM):
+    """The planned stops still in front of the driver.
+
+    A stop at or behind the current position is dropped rather than visited:
+    turning a driver back down the road they just covered is worse than
+    skipping a fuel stop, because the next planned stop is still reachable on
+    the same tank by construction.
+    """
+    ahead = []
+    for stop in stops or ():
+        try:
+            km = float(stop.get("km") or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if km > float(current_km) + margin_km:
+            ahead.append(stop)
+    return ahead
+
+
+def recalc_from_position(
+    route,
+    position,
+    current_km,
+    route_fn,
+    margin_km=RECALC_STOP_MARGIN_KM,
+):
+    """Re-route from where the driver actually is, through the stops ahead.
+
+    ``route_fn(start, end, waypoints, avoid_polygons)`` performs the provider
+    call, so this stays unit-testable. The fuel-failure overlay is deliberately
+    dropped: it described the old geometry, and redrawing its reachable prefix
+    over the new line would put the fuel-range limit on a road the driver is
+    not on. The plan's own settings and any live-detour polygons are carried
+    over, so a recalculation cannot quietly undo an avoidance already made.
+    """
+    remaining = stops_ahead(route.get("stops"), current_km, margin_km)
+    waypoints = [(stop["lat"], stop["lon"]) for stop in remaining]
+    refreshed = route_fn(
+        position,
+        route["end"],
+        waypoints,
+        route.get("avoid_polygons"),
+    )
+    if not refreshed or len(refreshed.get("points") or []) < 2:
+        raise ValueError("The router returned no route from your position.")
+
+    stops = [dict(stop) for stop in remaining]
+    refreshed["start"] = position
+    refreshed["end"] = route["end"]
+    refreshed["stops"] = stops
+    for field in (
+        "tank_size",
+        "economy",
+        "fuel_corridor_incomplete",
+        "fuel_plan_unverified",
+        "avoid_polygons",
+    ):
+        if field in route:
+            refreshed[field] = route[field]
+
+    distances = cumulative_km(refreshed["points"])
+    for stop in stops:
+        stop["km"], _ = nearest_route_position(
+            (stop["lat"], stop["lon"]),
+            refreshed["points"],
+            distances,
+        )
+    if "tank_size" in refreshed and "economy" in refreshed:
+        max_leg_km = max_fuel_leg_km(refreshed)
+        refreshed["leg_warnings"] = [
+            leg
+            for leg in route_legs(stops, refreshed["distance_km"])
+            if leg[2] > max_leg_km
+        ]
+    return refreshed

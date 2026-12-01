@@ -224,7 +224,7 @@ def test_trip_link_matches_the_planned_route():
     )
 
 
-def test_sidebar_summary_collapses_to_two_lines():
+def test_summary_collapses_to_two_lines():
     app = _app_with_selected_stop()
 
     with patch("alternatives.fuel_stations_within_radius", return_value=[]):
@@ -288,8 +288,8 @@ def test_fuel_plan_flows_through_the_corridor_search():
         app.run()
         app.text_input[0].set_value("Sinoville")
         app.text_input[1].set_value("Saldanha")
-        app.sidebar.number_input[0].set_value(10)
-        app.sidebar.button[0].click().run()
+        app.number_input[0].set_value(10)
+        app.button(key="plan-route").click().run()
 
     assert [str(exception.value) for exception in app.exception] == []
     route = app.session_state["route"]
@@ -316,7 +316,7 @@ def test_fuel_timeout_keeps_the_route_and_explains_itself():
         app.run()
         app.text_input[0].set_value("Sinoville")
         app.text_input[1].set_value("Saldanha")
-        app.sidebar.button[0].click().run()
+        app.button(key="plan-route").click().run()
 
     assert [str(exception.value) for exception in app.exception] == []
     route = app.session_state["route"]
@@ -359,8 +359,8 @@ def test_live_incidents_are_attached_to_the_planned_route():
         app.run()
         app.text_input[0].set_value("Sinoville")
         app.text_input[1].set_value("Saldanha")
-        app.sidebar.number_input[0].set_value(10)
-        app.sidebar.button[0].click().run()
+        app.number_input[0].set_value(10)
+        app.button(key="plan-route").click().run()
 
     assert [str(exception.value) for exception in app.exception] == []
     incidents_on_route = app.session_state["route"]["incidents"]
@@ -411,7 +411,7 @@ def test_a_short_live_detour_is_taken_and_explained():
         app.run()
         app.text_input[0].set_value("Sinoville")
         app.text_input[1].set_value("Saldanha")
-        app.sidebar.button[0].click().run()
+        app.button(key="plan-route").click().run()
 
     assert [str(exception.value) for exception in app.exception] == []
     route = app.session_state["route"]
@@ -441,7 +441,7 @@ def test_a_expensive_live_detour_is_refused_and_explained():
         app.run()
         app.text_input[0].set_value("Sinoville")
         app.text_input[1].set_value("Saldanha")
-        app.sidebar.button[0].click().run()
+        app.button(key="plan-route").click().run()
 
     assert [str(exception.value) for exception in app.exception] == []
     route = app.session_state["route"]
@@ -469,7 +469,7 @@ def test_a_trip_longer_than_the_router_allows_says_so():
         app.run()
         app.text_input[0].set_value("Sinoville")
         app.text_input[1].set_value("Saldanha")
-        app.sidebar.button[0].click().run()
+        app.button(key="plan-route").click().run()
 
     assert [str(exception.value) for exception in app.exception] == []
     route = app.session_state["route"]

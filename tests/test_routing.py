@@ -89,8 +89,20 @@ def test_get_route_passes_avoid_polygons_and_reads_step_names(mock_post):
     body = mock_post.call_args.kwargs["json"]
     assert body["options"] == {"avoid_polygons": polygons}
     assert route["steps"] == [
-        {"name": "N1", "start": 0, "end": 1},
-        {"name": "M1", "start": 1, "end": 2},
+        {
+            "name": "N1",
+            "start": 0,
+            "end": 1,
+            "instruction": "",
+            "maneuver": "",
+        },
+        {
+            "name": "M1",
+            "start": 1,
+            "end": 2,
+            "instruction": "",
+            "maneuver": "",
+        },
     ]
 
 

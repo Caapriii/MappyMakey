@@ -1,10 +1,10 @@
 from html import escape
-import math
 
 import streamlit as st
-import folium
 import requests
-from streamlit_folium import st_folium
+
+from map_payload import build_payload
+from map_view import render_map
 from routing import (
     AVOID_MAX_ROUTE_KM,
     RoutePointUnreachable,
@@ -15,7 +15,6 @@ from routing import (
 from Garages import (
     cumulative_km,
     get_fuel_station_details,
-    haversine_km,
     nearest_route_position,
     plan_fuel_stops,
     stations_along_route,
@@ -26,6 +25,7 @@ from alternatives import (
     ALT_RADIUS_KM,
     max_fuel_leg_km,
     nearby_alternatives,
+    recalc_from_position,
     reroute_with_replacement,
     route_legs,
     snap_stops_to_route,
@@ -44,12 +44,22 @@ from incidents import (
 
 st.set_page_config(
     page_title="MappyMakey",
-    layout="wide",
-    initial_sidebar_state="expanded",
+    layout="centered",
 )
+
+# This is a phone app now. Constrain the page to a phone-width column so a
+# desktop browser shows exactly the layout the driver gets, and reclaim the
+# vertical space Streamlit spends on chrome.
+_MOBILE_SHELL_CSS = """
+.stMainBlockContainer { max-width: 430px; padding: 0.5rem 0.75rem 4rem; }
+[data-testid="stHeader"] { display: none; }
+[data-testid="stToolbar"] { display: none; }
+footer { display: none; }
+"""
+st.markdown(f"<style>{_MOBILE_SHELL_CSS}</style>", unsafe_allow_html=True)
+
 st.session_state.setdefault("route_revision", 0)
 st.session_state.setdefault("selected_route_stop_id", None)
-st.session_state.setdefault("last_route_marker_click_count", None)
 
 DAY_SECONDS = 24 * 3600
 
@@ -245,35 +255,6 @@ def _station_popup_html(station, location_text):
     return "<br>".join(rows)
 
 
-def _station_tooltip(station, location_text):
-    """Hover card for a station; clicks are reserved for the alternatives."""
-    return folium.Tooltip(
-        _station_popup_html(station, location_text),
-        sticky=False,
-        style=(
-            "max-width: 320px; white-space: normal; "
-            "font-size: 0.85rem; line-height: 1.3;"
-        ),
-    )
-
-
-def _endpoint_icon(color):
-    svg = (
-        '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="42" '
-        'viewBox="0 0 32 42" aria-hidden="true">'
-        f'<path d="M16 1C7.7 1 1 7.7 1 16c0 11 15 25 15 25s15-14 15-25C31 7.7 24.3 1 16 1Z" '
-        f'fill="{color}" stroke="#fff" stroke-width="2"/>'
-        '<circle cx="16" cy="16" r="5" fill="#fff"/>'
-        '</svg>'
-    )
-    return folium.DivIcon(
-        html=svg,
-        icon_size=(32, 42),
-        icon_anchor=(16, 41),
-        class_name="endpoint-pin",
-    )
-
-
 _STATION_OPTIONS_COMPONENT = st.components.v2.component(
     "mappymakey_station_options",
     html='<div class="station-options" aria-label="Nearby fuel stations"></div>',
@@ -447,26 +428,6 @@ _STATION_OPTIONS_COMPONENT = st.components.v2.component(
 )
 
 
-def _clicked_route_stop(route, clicked):
-    if not clicked or not route["stops"]:
-        return None
-
-    clicked_point = (float(clicked["lat"]), float(clicked["lng"]))
-    closest = min(
-        route["stops"],
-        key=lambda stop: haversine_km(
-            clicked_point,
-            (stop["lat"], stop["lon"]),
-        ),
-    )
-    if haversine_km(
-        clicked_point,
-        (closest["lat"], closest["lon"]),
-    ) > 0.05:
-        return None
-    return closest
-
-
 def _nothing_found_message(radius_km, rejected):
     """Explain why no alternative survived instead of a blanket message."""
     rejected = rejected or {}
@@ -500,15 +461,6 @@ def _unreachable_point_message(error, point_names):
     )
 
 
-def _alternative_label(station):
-    """Tooltip text: name, distance from the stop, and extra detour."""
-    label = f"{station['name']} · {station['distance_km']:.1f} km away"
-    detour_km = station.get("detour_km") or 0.0
-    if detour_km >= 0.1:
-        label += f" · +{detour_km:.1f} km detour"
-    return label
-
-
 def _clear_stop_selection():
     """Drop the selected stop so the map returns to the full route view."""
     st.session_state["selected_route_stop_id"] = None
@@ -536,12 +488,14 @@ def _incident_popup_html(incident):
     return "<br>".join(rows)
 
 
-def _with_live_incidents(route, start, end, show, avoid):
+def _with_live_incidents(route, start, end, show, avoid, waypoints=()):
     """Attach live incidents to the route and, if asked, route around them.
 
     With ``avoid`` the route is rebuilt around the blockages on the road it
     actually takes, keeping the detour only when it stays inside the detour
     budget, so traffic can improve the plan but never blow it up.
+    ``waypoints`` are the fuel stops the detour must keep visiting; a
+    recalculation passes them so a live detour cannot drop the rest of the plan.
     """
     route["incidents"] = []
     if not (show or avoid):
@@ -571,7 +525,12 @@ def _with_live_incidents(route, start, end, show, avoid):
         planned, incidents, result = avoid_blockages(
             route,
             recent,
-            lambda polygons: _cached_route(start, end, avoid=polygons),
+            lambda polygons: _cached_route(
+                start,
+                end,
+                waypoints,
+                avoid=polygons,
+            ),
             corridor_km=INCIDENT_CORRIDOR_KM,
             geocoder=_cached_geocode,
             max_route_km=AVOID_MAX_ROUTE_KM,
@@ -594,9 +553,89 @@ def _with_live_incidents(route, start, end, show, avoid):
     return planned
 
 
-with st.sidebar:
-    with st.container(border=True):
-        st.subheader("Plan your trip")
+def _handle_recalc(request, route, show_incidents, avoid_blocked):
+    """Re-plan from the driver's position after they leave the route.
+
+    The island only calls this on a discrete off-route event, never per GPS
+    fix, so one deviation costs one routing call however long the drive is.
+    Returns whether a new route was stored.
+    """
+    try:
+        position = (float(request["lat"]), float(request["lon"]))
+    except (KeyError, TypeError, ValueError):
+        return False
+    if not (-90.0 <= position[0] <= 90.0 and -180.0 <= position[1] <= 180.0):
+        return False
+    points = route.get("points") or []
+    if len(points) < 2:
+        return False
+
+    current_km, offset_km = nearest_route_position(
+        position,
+        points,
+        cumulative_km(points),
+    )
+    try:
+        with st.spinner("Recalculating from your position..."):
+            refreshed = recalc_from_position(
+                route,
+                position,
+                current_km,
+                _cached_route,
+            )
+            remaining_stops = refreshed["stops"]
+            planned = _with_live_incidents(
+                refreshed,
+                position,
+                route["end"],
+                show_incidents,
+                avoid_blocked,
+                tuple((stop["lat"], stop["lon"]) for stop in remaining_stops),
+            )
+    except (requests.RequestException, ValueError) as error:
+        st.error(
+            "Could not recalculate from your position: "
+            f"{redact_secrets(str(error))}"
+        )
+        return False
+
+    # A live detour replaces the line, not the fuel plan: the stops are the
+    # plan, so they go back on whatever geometry the router returned.
+    planned["stops"] = remaining_stops
+    if remaining_stops:
+        distances = cumulative_km(planned["points"])
+        for stop in remaining_stops:
+            stop["km"], _ = nearest_route_position(
+                (stop["lat"], stop["lon"]),
+                planned["points"],
+                distances,
+            )
+        if "tank_size" in planned and "economy" in planned:
+            max_leg_km = max_fuel_leg_km(planned)
+            planned["leg_warnings"] = [
+                leg
+                for leg in route_legs(remaining_stops, planned["distance_km"])
+                if leg[2] > max_leg_km
+            ]
+
+    planned["recalced_km"] = round(current_km, 1)
+    planned["recalced_offset_km"] = round(offset_km, 1)
+    st.session_state["route"] = planned
+    st.session_state["route_revision"] += 1
+    st.session_state["selected_route_stop_id"] = None
+    st.session_state["station_alternatives"] = []
+    st.session_state["station_alternative_error"] = None
+    return True
+
+
+# The planning form lives in the page, not a sidebar: on a phone a sidebar is
+# hidden behind a control that sits in Streamlit's header, which this app hides.
+with st.expander(
+    "Plan your trip",
+    expanded=not st.session_state.get("route"),
+    icon=":material/route:",
+):
+    with st.container():
         start = st.text_input("Start", placeholder="e.g. Pretoria")
         destination = st.text_input("Destination", placeholder="e.g. Underberg")
         tank_size = st.number_input("Fuel tank size (L)", min_value=10, max_value=200, value=60, step=5)
@@ -674,7 +713,7 @@ with st.sidebar:
                 "still lengthen the drive."
             ),
         )
-        plan = st.button("Plan route")
+        plan = st.button("Plan route", key="plan-route")
     st.info(
         f"Range on a full tank: about {tank_size * economy_km_per_l:.0f} km"
     )
@@ -799,7 +838,6 @@ if plan:
                 st.session_state["route"] = route  # remember it between re-runs
                 st.session_state["route_revision"] += 1
                 st.session_state["selected_route_stop_id"] = None
-                st.session_state["last_route_marker_click_count"] = None
                 st.session_state["station_alternatives"] = []
                 st.session_state["station_alternative_error"] = None
         except RoutePointUnreachable as error:
@@ -811,7 +849,7 @@ route = st.session_state.get("route")
 
 
 if route:
-    with st.sidebar:
+    with st.container():
         if len(route["stops"]) <= MAX_TRIP_WAYPOINTS:
             st.link_button(
                 "Import route to Google Maps",
@@ -831,6 +869,12 @@ if route:
             plural = "" if stop_count == 1 else "s"
             summary += f" · {stop_count} fuel stop{plural}"
         st.markdown(summary)
+        if route.get("recalced_km") is not None:
+            st.caption(
+                "Recalculated from your position at route km "
+                f"{route['recalced_km']:.0f} — the figures above are what is "
+                "left of the trip."
+            )
         if stop_count:
             stop_kms = ", ".join(f"{stop['km']:.0f}" for stop in route["stops"])
             st.caption(f"stops at km {stop_kms}")
@@ -1013,156 +1057,76 @@ if selected_stop_index is not None:
     component_state = st.session_state.get(alternative_component_key, {})
     hovered_alternative_id = component_state.get("hovered")
 
-m = folium.Map(location=[-29.0, 25.0], zoom_start=6)
-if route:
-    folium.Marker(
-        route["start"],
-        tooltip="Start",
-        icon=_endpoint_icon("#22863a"),
-    ).add_to(m)
-    folium.Marker(
-        route["end"],
-        tooltip="Destination",
-        icon=_endpoint_icon("#c62828"),
-    ).add_to(m)
-    if route.get("fuel_failure"):
-        failure = route["fuel_failure"]
-        folium.PolyLine(
-            route["points"],
-            color="gray",
-            dash_array="8, 8",
-            opacity=0.6,
-            weight=3,
-            tooltip="Route beyond the available fuel range",
-        ).add_to(m)
-        folium.PolyLine(
-            failure["reachable_points"],
-            color="blue",
-            weight=5,
-            tooltip="Route within the available fuel range",
-        ).add_to(m)
-        folium.Marker(
-            failure["point"],
-            tooltip=f"Usable fuel range ends near km {failure['range_limit_km']:.0f}",
-            icon=folium.Icon(color="orange", icon="info-sign", prefix="glyphicon"),
-        ).add_to(m)
-        for station in failure["nearest_stations"]:
-            folium.Marker(
-                [station["lat"], station["lon"]],
-                tooltip=_station_tooltip(
-                    station,
-                    f"{station['distance_km']:.1f} km from the fuel-range limit",
-                ),
-                icon=folium.Icon(color="orange", icon="tint", prefix="fa"),
-            ).add_to(m)
-    else:
-        folium.PolyLine(route["points"], weight=5).add_to(m)
-    for stop in route["stops"]:
-        folium.Marker(
-            [stop["lat"], stop["lon"]],
-            tooltip=_station_tooltip(stop, f"Route km {stop['km']:.1f}"),
-            icon=folium.Icon(color="red", icon="tint", prefix="fa"),
-        ).add_to(m)
-    if show_incidents:
-        for incident in route.get("incidents") or []:
-            if incident.get("lat") is None or incident.get("lon") is None:
-                continue
-            color = _incident_color(incident)
-            folium.CircleMarker(
-                [incident["lat"], incident["lon"]],
-                radius=8,
-                color=color,
-                weight=2,
-                dash_array=None
-                if incident.get("tier") == TIER_EXACT
-                else "4, 3",
-                fill=True,
-                fill_color=color,
-                fill_opacity=0.75,
-                tooltip=escape(_incident_summary(incident)),
-                popup=folium.Popup(
-                    _incident_popup_html(incident),
-                    max_width=320,
-                ),
-            ).add_to(m)
+route_for_map = route
+if route and not show_incidents:
+    # folium only drew incidents when the toggle was on; keep that contract.
+    route_for_map = {**route, "incidents": []}
 
-if selected_stop is not None:
-    station_lat = float(selected_stop["lat"])
-    station_lon = float(selected_stop["lon"])
-    folium.Circle(
-        [station_lat, station_lon],
-        radius=alternatives_radius * 1000,
-        color="#596579",
-        dash_array="5, 6",
-        fill=False,
-        tooltip=f"{alternatives_radius:g} km search radius",
-    ).add_to(m)
-
-    for alternative in alternatives:
-        is_hovered = station_key(alternative) == hovered_alternative_id
-        marker_color = "#ff7800" if is_hovered else "#3388ff"
-        folium.CircleMarker(
-            [alternative["lat"], alternative["lon"]],
-            radius=9 if is_hovered else 7,
-            color=marker_color,
-            fill=True,
-            fill_color=marker_color,
-            fill_opacity=0.9,
-            weight=3 if is_hovered else 2,
-            tooltip=escape(_alternative_label(alternative)),
-            popup=folium.Popup(
-                _station_popup_html(
-                    alternative,
-                    f"{alternative['distance_km']:.1f} km from "
-                    f"{selected_stop['name']}",
-                ),
-                max_width=350,
-            ),
-        ).add_to(m)
-
-    view_km = alternatives_radius * 1.15
-    latitude_delta = view_km / 111.32
-    longitude_delta = view_km / (
-        111.32 * max(abs(math.cos(math.radians(station_lat))), 0.01)
-    )
-    m.fit_bounds(
-        [
-            [station_lat - latitude_delta, station_lon - longitude_delta],
-            [station_lat + latitude_delta, station_lon + longitude_delta],
-        ]
-    )
-elif route:
-    m.fit_bounds(route["points"])
-
-map_height = 450 if selected_stop is not None else 650
-map_state = st_folium(
-    m,
-    key=f"route-map-{st.session_state['route_revision']}",
-    width=None,
-    height=map_height,
-    returned_objects=["last_object_clicked", "last_object_clicked_count"],
-    use_container_width=True,
+map_payload_data = build_payload(
+    route_for_map,
+    stop_html=lambda stop: _station_popup_html(
+        stop, f"Route km {stop['km']:.1f}"
+    ),
+    alternative_html=lambda station: _station_popup_html(
+        station,
+        f"{station['distance_km']:.1f} km from "
+        f"{selected_stop['name'] if selected_stop else 'the planned stop'}",
+    ),
+    incident_html=_incident_popup_html,
+    color_of=_incident_color,
+    exact_tier=TIER_EXACT,
+    failure_html=lambda station: _station_popup_html(
+        station, f"{station['distance_km']:.1f} km from the fuel-range limit"
+    ),
+    failure_label=lambda failure: (
+        f"Usable fuel range ends near km {failure['range_limit_km']:.0f}"
+    ),
+    alternatives=alternatives if selected_stop is not None else (),
+    selected_stop_id=selected_route_stop_id,
+    hovered_alternative_id=hovered_alternative_id,
+    alternatives_radius_km=(
+        alternatives_radius if selected_stop is not None else None
+    ),
+    radius_center=selected_stop,
 )
 
+map_height = 420 if selected_stop is not None else 560
+# One stable key, deliberately: the island keeps its Map, its GPS watch and the
+# driver's dot across reruns, so selecting a stop or recalculating mid-drive
+# never restarts navigation. New data redraws in place.
+map_result = render_map(
+    map_payload_data,
+    key="trip-map",
+    height=map_height,
+)
+
+
 if route:
-    click_count = map_state.get("last_object_clicked_count")
-    if (
-        click_count is not None
-        and click_count != st.session_state["last_route_marker_click_count"]
-    ):
-        st.session_state["last_route_marker_click_count"] = click_count
-        clicked_stop = _clicked_route_stop(
-            route,
-            map_state.get("last_object_clicked"),
+    clicked_stop_id = getattr(map_result, "stop_click", None)
+    if clicked_stop_id:
+        st.session_state["selected_route_stop_id"] = (
+            None if clicked_stop_id == selected_route_stop_id else clicked_stop_id
         )
-        if clicked_stop is not None:
-            clicked_stop_id = station_key(clicked_stop)
-            if clicked_stop_id == selected_route_stop_id:
-                clicked_stop_id = None
-            st.session_state["selected_route_stop_id"] = clicked_stop_id
-            st.session_state["station_alternatives"] = []
-            st.session_state["station_alternative_error"] = None
-            st.rerun()
+        st.session_state["station_alternatives"] = []
+        st.session_state["station_alternative_error"] = None
+        st.rerun()
+
+if route:
+    # A recalculation requested by the island after the driver left the route.
+    # The trigger is a discrete event: ``id:seq`` is unique per request, so a
+    # value still sitting there from the previous rerun cannot fire it twice.
+    recalc_request = getattr(map_result, "recalc", None)
+    if isinstance(recalc_request, dict):
+        request_key = f"{recalc_request.get('id')}:{recalc_request.get('seq')}"
+        if request_key != st.session_state.get("last_recalc_request"):
+            st.session_state["last_recalc_request"] = request_key
+            if _handle_recalc(
+                recalc_request,
+                route,
+                show_incidents,
+                avoid_blocked,
+            ):
+                st.rerun()
 
 if selected_stop is not None:
     st.subheader(
@@ -1242,7 +1206,6 @@ if selected_stop is not None:
                     st.session_state["route"] = updated_route
                     st.session_state["route_revision"] += 1
                     st.session_state["selected_route_stop_id"] = None
-                    st.session_state["last_route_marker_click_count"] = None
                     st.session_state["station_alternatives"] = []
                     st.session_state["station_alternative_error"] = None
                     st.rerun()

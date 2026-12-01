@@ -1,8 +1,12 @@
 .venv/
 .env
+.env.*
+!.env.example
 .agents
 .agents/.agents/
 __pycache__/
 *.pyc
 .pytest_cache/
 var/
+# Scratch API dumps (raw provider responses; reproducible, sometimes megabytes)
+Payload.txt

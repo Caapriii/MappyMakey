@@ -132,8 +132,34 @@ def test_route_is_mapped_to_the_engine_shape(tomtom_env, monkeypatch):
     assert route["traffic_delay_s"] == 202
     # Engine order is (lat, lon); Orbis sends [lon, lat].
     assert route["points"][0] == (-25.6809, 28.2205)
-    assert route["steps"] == [{"name": "N1", "start": 0, "end": 2}]
+    assert route["steps"] == [
+        {
+            "name": "N1",
+            "start": 0,
+            "end": 2,
+            "instruction": "Start driving on the N1.",
+            "maneuver": "depart",
+        }
+    ]
     assert len(route["instructions"]) == 2
+
+
+def test_steps_carry_the_verb_sentence_not_just_a_road_name(tomtom_env, monkeypatch):
+    """The guidance request already pays for `message`; it must not be dropped."""
+    import core.providers.tomtom as tomtom
+
+    monkeypatch.setattr(
+        tomtom.requests, "post", lambda *a, **k: FakeResponse(ROUTE_PAYLOAD)
+    )
+
+    steps = TomTomRoutingProvider().route(
+        (-25.68, 28.22),
+        (-25.70, 28.24),
+    )["steps"]
+
+    assert steps[0]["instruction"].startswith("Start driving")
+    # The road label is kept as well: corridor snapping reads it.
+    assert steps[0]["name"] == "N1"
 
 
 def test_route_request_follows_the_verified_contract(tomtom_env, monkeypatch):
@@ -188,21 +214,60 @@ def test_avoid_polygons_fall_through_to_ors(tomtom_env, monkeypatch):
     assert called["avoid_polygons"] is not None
 
 
-def test_waypoints_also_fall_through_to_ors(tomtom_env, monkeypatch):
+def test_waypoints_are_sent_to_orbis_as_a_multipoint(tomtom_env, monkeypatch):
+    """Verified 2026-12-02: MultiPoint is the only accepted waypoint shape."""
+    import core.providers.tomtom as tomtom
+
+    captured = {}
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        captured["body"] = json
+        return FakeResponse(ROUTE_PAYLOAD)
+
+    monkeypatch.setattr(tomtom.requests, "post", fake_post)
     monkeypatch.setattr(
         "core.providers.ors.ORSRoutingProvider.route",
-        lambda self, start, end, **kwargs: {"waypoints": kwargs},
+        lambda *a, **k: pytest.fail("Orbis must route waypoints itself"),
     )
+
+    TomTomRoutingProvider().route(
+        (-25.68, 28.22),
+        (-25.70, 28.24),
+        waypoints=[(-25.69, 28.23)],
+    )
+
+    locations = captured["body"]["routePlanningLocations"]
+    assert locations["waypoints"] == {
+        "type": "MultiPoint",
+        "coordinates": [[28.23, -25.69]],
+    }
+    # Guidance is still requested: the point of routing here rather than ORS.
+    assert captured["body"]["guidance"] == "instructions"
+
+
+def test_a_waypoint_orbis_cannot_snap_falls_back_to_ors(tomtom_env, monkeypatch):
+    """One off-network stop must not fail the whole plan."""
+    import core.providers.tomtom as tomtom
+
+    def failing_post(*args, **kwargs):
+        raise requests.HTTPError("TomTom routing returned HTTP 400")
+
+    monkeypatch.setattr(tomtom.requests, "post", failing_post)
     monkeypatch.setattr(
-        "core.providers.tomtom.requests.post",
-        lambda *a, **k: pytest.fail("TomTom must not route waypoints yet"),
+        "core.providers.ors.ORSRoutingProvider.route",
+        lambda self, start, end, **kwargs: {
+            "points": [(0.0, 0.0), (0.0, 1.0)],
+            "distance_km": 1.0,
+            "waypoints": kwargs.get("waypoints"),
+        },
     )
 
     route = TomTomRoutingProvider().route(
         (-25.68, 28.22), (-25.70, 28.24), waypoints=[(-25.69, 28.23)]
     )
 
-    assert route["waypoints"]["waypoints"] == [(-25.69, 28.23)]
+    assert route["distance_km"] == 1.0
+    assert route["waypoints"] == [(-25.69, 28.23)]
 
 
 def test_traffic_incidents_are_merged_and_mapped(tomtom_env, monkeypatch):

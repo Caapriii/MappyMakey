@@ -98,10 +98,32 @@ response is ~308 KB. Payload discipline therefore has to come from field selecti
 and from not re-requesting geometry we already hold, not from assuming a leaner vendor.
 
 ## Consequences
+
 - ~8 weeks (2 devs) to the mobile web MVP described above, including the
   dashboard and budget enforcement.
 - Two providers coexist by design: **TomTom for traffic + guidance, ORS for
   polygon avoidance** (and for self-hosted cost control). The boundary is what
   keeps that from becoming tangled.
+
+  *Amendment, 2026-12-02.* The original wording here read "ORS for polygon
+  avoidance **and waypoints**", because Orbis v3 waypoint support was unverified.
+  It is now verified, and the delegation was actively harmful: **every trip with
+  fuel stops has waypoints**, so the traffic-aware route was computed and then
+  thrown away in favour of a plain ORS one — the driven route had no live traffic
+  and no turn instructions. Orbis accepts waypoints as a GeoJSON **`MultiPoint`**
+  under `routePlanningLocations.waypoints`:
+
+  | Shape sent | Result |
+  |---|---|
+  | `[{"type": "Point", ...}]` | 400, `Invalid value at or within ...waypoints` |
+  | `{"type": "LineString", ...}` | 400, `GeoJSON type must be MultiPoint` |
+  | `{"type": "MultiPoint", "coordinates": [[lon, lat], ...]}` | **accepted, honoured** |
+
+  Live check: Pretoria → Kroonstad direct is 255.3 km / 2.65 h / 18 steps;
+  with an N1 fuel stop as a waypoint it is 276.4 km / 3.20 h / **33 steps, all 33
+  carrying a verb sentence** ("Turn right onto the R513."). ORS is now used for
+  avoid-polygons only, plus a fallback when a waypoint sits off the drivable
+  network — Orbis will not snap one the way ORS does within 2 km, and losing the
+  whole route to one bad station is worse than losing the traffic layer.
 - Vendor pricing remains external; the dashboard is unit-accurate until a
   quote populates `price_list`.

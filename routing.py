@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 load_dotenv()  # reads the .env file
 API_KEY = os.getenv("ORS_API_KEY")
 
-SECRET_ENV_VARS = ("ORS_API_KEY", "GEOAPI_API_KEY")
+SECRET_ENV_VARS = ("ORS_API_KEY", "GEOAPI_API_KEY", "TOMTOM_API_KEY")
 
 GEOCODE_URL = "https://api.heigit.org/pelias/v1/search"
 DIRECTIONS_URL = "https://api.heigit.org/openrouteservice/v2/directions/driving-car/geojson"
@@ -149,7 +149,23 @@ def get_route(start, end, waypoints=None, avoid_polygons=None):
             way_points = step.get("way_points")
             if name and isinstance(way_points, list) and len(way_points) == 2:
                 steps.append(
-                    {"name": name, "start": way_points[0], "end": way_points[1]}
+                    {
+                        "name": name,
+                        "start": way_points[0],
+                        "end": way_points[1],
+                        # ORS returns a full sentence per manoeuvre too; the
+                        # `instructions: True` below pays for it either way.
+                        "instruction": str(
+                            step.get("instruction") or ""
+                        ).strip(),
+                        # ORS types are numeric and 0 means "turn left", so it
+                        # must not be collapsed by a truthiness check.
+                        "maneuver": (
+                            ""
+                            if step.get("type") is None
+                            else str(step.get("type")).strip()
+                        ),
+                    }
                 )
     return {
         "points": points,
