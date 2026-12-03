@@ -114,10 +114,12 @@
   transition: transform 120ms ease;
 }
 
+/* Origin: hollow ring, so it never reads as one of the fuel stops. */
 .mm-dot--start {
   width: 22px;
   height: 22px;
-  background: #22863a;
+  background: #ffffff;
+  border: 3px solid #1f7a37;
 }
 
 .mm-dot--end {
@@ -126,8 +128,10 @@
   background: #c62828;
 }
 
+/* Fuel stops: green. Was red, which made them indistinguishable from the
+   destination and from every live incident. */
 .mm-dot--stop {
-  background: #c62828;
+  background: #34a853;
 }
 
 .mm-dot--stop.is-selected {
@@ -138,14 +142,18 @@
   box-shadow: 0 0 0 4px rgba(255, 120, 0, 0.35);
 }
 
+/* Colour is data-driven: closures dark red, crashes orange, protests purple,
+   hazards amber, roadworks slate, congestion blue. Python decides, the island
+   paints. Falling back to red keeps an unknown category visible. */
 .mm-dot--incident {
-  background: #c62828;
+  background: var(--mm-dot-color, #c62828);
 }
 
+/* Placed approximately rather than at the exact spot: dashed ring, muted. */
 .mm-dot--incident.is-approx {
   border-style: dashed;
-  border-color: #ffd7d7;
-  background: #7f2020;
+  border-color: rgba(255, 255, 255, 0.75);
+  opacity: 0.85;
 }
 
 .mm-dot--alt {

@@ -123,15 +123,17 @@ function installLayers(map) {
   });
 }
 
-function markerElement(kind, extra) {
+function markerElement(kind, extra, color) {
   const element = document.createElement("div");
   element.className = `mm-dot mm-dot--${kind}${extra ? ` ${extra}` : ""}`;
+  // Data-driven colour: incident severity arrives from Python.
+  if (color) element.style.setProperty("--mm-dot-color", color);
   return element;
 }
 
 function addPoint(map, position, kind, options) {
-  const { html, extra, onTap } = options || {};
-  const element = markerElement(kind, extra);
+  const { html, extra, onTap, color } = options || {};
+  const element = markerElement(kind, extra, color);
   const marker = new maplibregl.Marker({ element, anchor: "center" })
     .setLngLat([position.lon, position.lat])
     .addTo(map);
@@ -218,6 +220,7 @@ function drawMarkers(map, instance, payload, onStopTap) {
       bucket.push(
         addPoint(map, incident, "incident", {
           html: incident.html,
+          color: incident.color,
           extra: incident.solid ? "" : "is-approx",
         }),
       );
