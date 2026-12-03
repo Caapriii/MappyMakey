@@ -1,0 +1,6 @@
+# Runtime dependencies (pinned to what the app is developed and tested against).
+#
+# Streamlit 1.67 is load-bearing: the map uses st.components.v2, which is new.
+streamlit==1.67.0
+requests==2.34.2
+python-dotenv==1.2.4

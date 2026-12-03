@@ -1,0 +1,4 @@
+-r requirements.txt
+
+# Test-only dependency. The suite is network-free, so this is all CI needs.
+pytest==9.2.0
