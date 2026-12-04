@@ -13,8 +13,14 @@ import requests
 from .. import usage
 
 
-class ProviderUnavailable(RuntimeError):
-    """The provider cannot serve this request (no key, unsupported option)."""
+class ProviderUnavailable(requests.RequestException):
+    """The provider cannot serve this request (no key, unsupported option).
+
+    Deliberately a ``RequestException``: callers already treat that as "this one
+    call failed, degrade gracefully" — `avoid_blockages` keeps the plain route
+    when a provider refuses polygon avoidance, rather than losing the whole
+    incident layer.
+    """
 
 
 def _status_of(error):

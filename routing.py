@@ -220,10 +220,14 @@ def get_route(
     waypoints=None,
     avoid_polygons=None,
     *,
-    use_traffic=False,
+    use_traffic=None,
     plan_id=None,
 ):
     """Route through the configured ``RoutingProvider`` (ADR 0005).
+
+    ``use_traffic=None`` means "ask the provider": TomTom advertises
+    ``supports_traffic`` and gets live traffic, ORS and Geoapify do not and are
+    called without it (ORS raises rather than pretending otherwise).
 
     The import is deliberately local: ``core.providers.ors`` imports the raw
     ORS functions above, so a module-level import here would be a cycle. Every
@@ -233,13 +237,18 @@ def get_route(
     from core.providers import get_routing_provider
 
     provider = get_routing_provider()
+    traffic = (
+        getattr(provider, "supports_traffic", False)
+        if use_traffic is None
+        else bool(use_traffic)
+    )
     try:
         return provider.route(
             start,
             end,
             waypoints=tuple(waypoints or ()),
             avoid_polygons=avoid_polygons,
-            use_traffic=use_traffic,
+            use_traffic=traffic,
             plan_id=plan_id,
         )
     except UNREACHABLE:
@@ -251,6 +260,6 @@ def get_route(
             end,
             waypoints=tuple(waypoints or ()),
             avoid_polygons=avoid_polygons,
-            use_traffic=use_traffic,
+            use_traffic=getattr(fallback, "supports_traffic", False),
             plan_id=plan_id,
         )

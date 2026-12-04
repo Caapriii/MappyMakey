@@ -420,4 +420,8 @@ def _incident(incident):
         "cleared": False,
         "trusted": True,
         "blocking": category in BLOCKING_CATEGORIES,
+        # Kept because the request pays for it: the remaining delay is what
+        # turns "roadworks" into "roadworks, +12 min" (ADR 0004 territory).
+        "delay_s": float(properties.get("delay") or 0.0),
+        "magnitude": properties.get("magnitudeOfDelay"),
     }

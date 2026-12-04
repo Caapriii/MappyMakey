@@ -145,6 +145,7 @@ Decisions are recorded as ADRs, including the ones that *failed* verification.
 | [0006](docs/adr/0006-maplibre-client-island.md) | MapLibre island in an `st.components.v2` component; folium retired |
 | [0007](docs/adr/0007-off-route-recalculation.md) | Off-route detection + recalculation *(implemented, not yet verified on a drive)* |
 | [0008](docs/adr/0008-provider-outage-fallback.md) | Degrade to a second vendor when the primary is unreachable — written during the 2026-12-04 HeiGIT outage |
+| [0009](docs/adr/0009-incident-source-merge.md) | Merge vendor and community incidents; location decides, nothing is discarded |
 
 ---
 
@@ -187,11 +188,12 @@ Everything that talks to a provider is faked at the module boundary. The suite a
   covers the fact that PMTiles needs HTTP Range.
 - **`app.py` is still a large script.** UI, orchestration and formatting live together. Splitting it
   is on the roadmap, not done.
-- **`core/` is wired for routing and places, not yet for traffic.** `routing.geocode()` and
-  `routing.get_route()` resolve `core.providers`, so `ROUTING_PROVIDER` / `PLACES_PROVIDER` switch
-  the vendor by config, with usage accounting on every paid call. The community incident feed
-  deliberately stays its own source — merging it with vendor traffic is ADR 0005 decision 4 and is
-  not done (`incidents.traffic_incidents()` is the seam for the other half).
+- **`core/` is wired for routing, places and traffic.** `routing.geocode()` / `routing.get_route()`
+  resolve `core.providers`, so `ROUTING_PROVIDER` / `PLACES_PROVIDER` switch the vendor by config with
+  usage accounting on every paid call. Vendor traffic (`TRAFFIC_PROVIDER=tomtom`) is merged with the
+  community feed and duplicate markers are collapsed by location
+  ([ADR 0009](docs/adr/0009-incident-source-merge.md)) — a live plan went from 49 dots to 26 markers
+  with none stacked.
 - **Guidance is lite**: road names and distances, no turn verbs or lane guidance.
 - **Phone use requires HTTPS**; without a secure context there is no GPS and no wake lock.
 - **Battery**: WebGL vector rendering costs more than raster tiles on a long drive.
@@ -200,8 +202,8 @@ Everything that talks to a provider is faked at the module boundary. The suite a
 
 ## Roadmap
 
-1. ✅ **Provider boundary wired** for routing and places (V0.2.8). Remainder: merge vendor traffic
-   with the community feed (ADR 0005 decision 4).
+1. ✅ **Provider boundary wired** for routing, places and traffic (V0.2.8–V0.2.11). Remainder: make a
+   live vendor the default rather than an opt-in switch, once its quota cost is understood.
 2. ✅ **Self-hosted basemap** supported (V0.2.9): `MAPPYMAKEY_TILES_URL` plus [docs/tiles.md](docs/tiles.md).
    Remainder: pick a permanent home for the 232 MB ZA extract and serve it over TLS.
 3. Split `app.py` into `ui/` and planner functions; the payload builder already shows the shape.

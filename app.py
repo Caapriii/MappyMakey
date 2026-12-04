@@ -37,9 +37,12 @@ from incidents import (
     INCIDENT_AVOID_MAX_EXTRA_KM,
     TIER_EXACT,
     avoid_blockages,
+    extra_traffic_incidents,
     fetch_incidents,
+    merge_incidents,
     place_incidents,
     recent_incidents,
+    traffic_source_name,
 )
 
 st.set_page_config(
@@ -165,6 +168,17 @@ def _cached_station_details(station):
 def _cached_incidents():
     """Incidents change by the minute, so this cache is deliberately short."""
     return fetch_incidents()
+
+
+@st.cache_data(ttl=2 * 60, max_entries=16, show_spinner=False)
+def _cached_vendor_incidents(sample):
+    """Corridor incidents from the commercial provider, cached just as briefly.
+
+    The route is passed as a thin sample (every tenth point): the provider keeps
+    at most eight corridor boxes anyway, and hashing 13 000 tuples per rerun is
+    pointless work.
+    """
+    return extra_traffic_incidents(list(sample))
 
 
 def _known_osm_value(value):
@@ -483,13 +497,53 @@ def _incident_popup_html(incident):
     rows = [f"<strong>{escape(_incident_summary(incident))}</strong>"]
     if incident.get("content"):
         rows.append(escape(incident["content"]))
+
+    delay_s = float(incident.get("delay_s") or 0.0)
+    if delay_s >= 60:
+        rows.append(f"<strong>Delay:</strong> +{delay_s / 60:.0f} min")
+
+    sources = incident.get("sources") or []
+    if len(sources) > 1:
+        rows.append(f"<em>Reported by {' + '.join(sources)}</em>")
+
     if incident.get("timestamp"):
         rows.append(escape(incident["timestamp"]))
     return "<br>".join(rows)
 
 
+def _placed_incidents(route, groups):
+    """Place each source separately, then merge so one event is one marker."""
+    placed = []
+    for source, items in groups:
+        if not items:
+            continue
+        try:
+            placed.append(
+                (
+                    source,
+                    place_incidents(
+                        items,
+                        route["points"],
+                        route.get("steps") or [],
+                        corridor_km=INCIDENT_CORRIDOR_KM,
+                        geocoder=_cached_geocode,
+                    ),
+                )
+            )
+        except Exception:
+            # One source failing to place must not lose the other's incidents.
+            route["incidents_error"] = "Live incidents could not be placed."
+    return merge_incidents(placed)
+
+
 def _with_live_incidents(route, start, end, show, avoid, waypoints=()):
     """Attach live incidents to the route and, if asked, route around them.
+
+    Two sources are combined: the community feed (everything it hears about) and
+    the configured commercial provider, which is corridor-scoped and only asked
+    for when it is not the feed itself. They are placed separately, then merged,
+    so a closure both of them know about is one marker carrying both
+    descriptions rather than two dots on top of each other.
 
     With ``avoid`` the route is rebuilt around the blockages on the road it
     actually takes, keeping the detour only when it stays inside the detour
@@ -500,31 +554,47 @@ def _with_live_incidents(route, start, end, show, avoid, waypoints=()):
     route["incidents"] = []
     if not (show or avoid):
         return route
+
+    community = []
     try:
-        recent = recent_incidents(_cached_incidents(), minutes=INCIDENT_FRESH_MINUTES)
+        community = recent_incidents(
+            _cached_incidents(), minutes=INCIDENT_FRESH_MINUTES
+        )
     except (requests.RequestException, ValueError):
         route["incidents_error"] = "Live traffic feed is unavailable right now."
+
+    vendor = []
+    points = route.get("points") or []
+    if points:
+        try:
+            vendor = _cached_vendor_incidents(tuple(points[::10] or points))
+        except Exception:
+            # A vendor outage must not take the community feed down with it.
+            route["vendor_incidents_error"] = (
+                "Commercial traffic provider is unavailable right now."
+            )
+
+    if not (community or vendor):
         return route
-    if not recent:
+
+    incidents = _placed_incidents(
+        route,
+        (
+            (traffic_source_name(), vendor),
+            ("trafficlive", community),
+        ),
+    )
+    if not incidents:
         return route
 
     if not avoid:
-        try:
-            route["incidents"] = place_incidents(
-                recent,
-                route["points"],
-                route.get("steps") or [],
-                corridor_km=INCIDENT_CORRIDOR_KM,
-                geocoder=_cached_geocode,
-            )
-        except Exception:
-            route["incidents_error"] = "Live incidents could not be placed."
+        route["incidents"] = incidents
         return route
 
     try:
-        planned, incidents, result = avoid_blockages(
+        planned, blocked, result = avoid_blockages(
             route,
-            recent,
+            incidents,
             lambda polygons: _cached_route(
                 start,
                 end,
@@ -539,7 +609,7 @@ def _with_live_incidents(route, start, end, show, avoid, waypoints=()):
         route["incidents_error"] = "Live incidents could not be placed."
         return route
 
-    planned["incidents"] = incidents
+    planned["incidents"] = blocked
     if result is None:
         return planned
     planned["incident_detour"] = result
@@ -891,10 +961,18 @@ if route:
         incidents = route.get("incidents") or []
         if incidents:
             approximate = sum(1 for item in incidents if item.get("approx"))
+            confirmed = sum(1 for item in incidents if item.get("verified"))
+            dual = sum(
+                1 for item in incidents if len(item.get("sources") or []) > 1
+            )
             noun = "incident" if len(incidents) == 1 else "incidents"
             line = f"{len(incidents)} live traffic {noun} on or near this route"
             if approximate:
                 line += f" ({approximate} placed approximately)"
+            if confirmed:
+                line += f" — {confirmed} confirmed"
+            if dual:
+                line += f", {dual} reported by both sources"
             st.caption(line + ".")
         detour = route.get("incident_detour")
         if detour:

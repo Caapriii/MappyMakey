@@ -147,3 +147,101 @@ def test_route_errors_that_are_not_connectivity_are_not_hidden(monkeypatch):
     with pytest.raises(requests.HTTPError):
         routing.get_route((0.0, 0.0), (0.0, 1.0))
 
+
+def test_traffic_is_requested_only_from_providers_that_support_it(monkeypatch):
+    seen = {}
+
+    def capture(self, *args, **kwargs):
+        seen.update(kwargs)
+        return ROUTE
+
+    monkeypatch.setenv("ROUTING_PROVIDER", "tomtom")
+    monkeypatch.setenv("TOMTOM_API_KEY", "test-key")
+    monkeypatch.setattr(
+        "core.providers.tomtom.TomTomRoutingProvider.route", capture
+    )
+
+    routing.get_route((0.0, 0.0), (0.0, 1.0))
+
+    assert seen["use_traffic"] is True
+
+
+def test_a_provider_without_traffic_is_not_asked_for_it(monkeypatch):
+    seen = {}
+
+    def capture(self, *args, **kwargs):
+        seen.update(kwargs)
+        return ROUTE
+
+    monkeypatch.delenv("ROUTING_PROVIDER", raising=False)
+    monkeypatch.setattr("core.providers.ors.ORSRoutingProvider.route", capture)
+
+    routing.get_route((0.0, 0.0), (0.0, 1.0))
+
+    assert seen["use_traffic"] is False
+
+
+def test_extra_incidents_are_empty_while_the_feed_is_the_traffic_source(
+    monkeypatch,
+):
+    """The community feed is already fetched; asking for it again would double it."""
+    monkeypatch.delenv("TRAFFIC_PROVIDER", raising=False)
+
+    assert incidents.extra_traffic_incidents([(0.0, 0.0)]) == []
+
+
+def test_extra_incidents_come_from_the_configured_vendor(monkeypatch):
+    monkeypatch.setenv("TRAFFIC_PROVIDER", "tomtom")
+    monkeypatch.setenv("TOMTOM_API_KEY", "test-key")
+    monkeypatch.setattr(
+        "core.providers.tomtom.TomTomTrafficProvider.incidents",
+        lambda self, route_points=None, plan_id=None: [{"id": "vendor"}],
+    )
+
+    assert incidents.extra_traffic_incidents([(0.0, 0.0)]) == [{"id": "vendor"}]
+
+
+def test_a_provider_refusal_reads_as_a_failed_call():
+    """Otherwise a refused detour escapes the handler and drops the incidents."""
+    from core.providers import ProviderUnavailable
+
+    assert issubclass(ProviderUnavailable, requests.RequestException)
+
+
+def test_a_refused_detour_keeps_the_plain_route_and_the_incidents(monkeypatch):
+    from core.providers import ProviderUnavailable
+
+    closure = {
+        "id": "c1",
+        "category": "closure",
+        "road": "N1",
+        "content": "Closed",
+        # On the route's first point: place_incidents samples route_points[::5],
+        # so a sparse fixture must put the event on a sampled point.
+        "lat": -25.9,
+        "lon": 27.9,
+        "tier": "exact",
+        "approx": False,
+        "trusted": True,
+        "verified": True,
+        "cleared": False,
+        "blocking": True,
+        "sources": ["tomtom"],
+    }
+    plain = {
+        "points": [(-25.9, 27.9), (-26.0, 28.0), (-26.1, 28.1)],
+        "steps": [{"name": "N1", "start": 0, "end": 2}],
+        "distance_km": 40.0,
+        "duration_h": 0.5,
+    }
+
+    def refuse(polygons):
+        raise ProviderUnavailable("cannot avoid polygons")
+
+    route, shown, result = incidents.avoid_blockages(plain, [closure], refuse)
+
+    assert route is plain
+    assert result["error"] is not None
+    assert shown and shown[0]["id"] == "c1"
+
+
