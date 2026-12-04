@@ -79,13 +79,13 @@ part is what *doesn't* cross the boundary.
 ```
 ┌───────────────────────── phone browser ─────────────────────────┐
 │  Streamlit page shell                MapLibre island            │
-│  (app.py: forms, summary)            (ui/map_component.js)      │
+│  (app.py → form/route/stop views)    (ui/map_component.js)      │
 └────────────┬─────────────────────────────────▲──────────────────┘
              │ rerun on interaction            │ data = JSON payload
              │                                 │ triggers: stop_click, recalc
 ┌────────────▼─────────────────────────────────┴──────────────────┐
 │  Python app layer (one Streamlit process)                       │
-│  routing · Garages · alternatives · incidents · map_payload      │
+│  routing · Garages · alternatives · incidents · trip_planning   │
 └────────────┬────────────────────────────────────────────────────┘
              │ HTTPS (keys server-side)
 ┌────────────▼────────────────────────────────────────────────────┐
@@ -146,6 +146,7 @@ Decisions are recorded as ADRs, including the ones that *failed* verification.
 | [0007](docs/adr/0007-off-route-recalculation.md) | Off-route detection + recalculation *(implemented, not yet verified on a drive)* |
 | [0008](docs/adr/0008-provider-outage-fallback.md) | Degrade to a second vendor when the primary is unreachable — written during the 2026-12-04 HeiGIT outage |
 | [0009](docs/adr/0009-incident-source-merge.md) | Merge vendor and community incidents; location decides, nothing is discarded |
+| [0010](docs/adr/0010-splitting-app-py.md) | Split `app.py` into a 150-line page and eight modules, by relocation only |
 
 ---
 
@@ -163,6 +164,7 @@ pytest -q      # 228 passed
 | `test_incidents.py` | feed parsing, exact-vs-approximate tiering, corridor placement, detour budget |
 | `test_alternatives.py` | radius search, detour cost, station replacement, recalculation |
 | `test_app.py` | the Streamlit flow end to end via `AppTest`, including component triggers |
+| `test_app_contract.py` | the page's contract: widget keys, session defaults, replan isolation |
 | `test_map_payload.py` | coordinate order, radius polygon, bounds, manoeuvre table |
 | `test_routing.py`, `test_providers.py`, `test_tomtom_provider.py` | provider response shapes and error paths |
 | `test_recalc.py` | off-route detection and replanning from a position |
@@ -186,8 +188,9 @@ Everything that talks to a provider is faked at the module boundary. The suite a
   `MAPPYMAKEY_TILES_URL` points somewhere better. [docs/tiles.md](docs/tiles.md) has the extract and
   serving recipe — measured 232 MB for South Africa at `--maxzoom=13`, and `tools/serve_tiles.py`
   covers the fact that PMTiles needs HTTP Range.
-- **`app.py` is still a large script.** UI, orchestration and formatting live together. Splitting it
-  is on the roadmap, not done.
+- **`Garages.py` is the last oversized module** — corridor search, fuel-stop planning and station
+  details in one 33 KB file. The page split ([ADR 0010](docs/adr/0010-splitting-app-py.md)) is the
+  shape to copy when it gets broken up.
 - **`core/` is wired for routing, places and traffic.** `routing.geocode()` / `routing.get_route()`
   resolve `core.providers`, so `ROUTING_PROVIDER` / `PLACES_PROVIDER` switch the vendor by config with
   usage accounting on every paid call. Vendor traffic (`TRAFFIC_PROVIDER=tomtom`) is merged with the
@@ -206,7 +209,8 @@ Everything that talks to a provider is faked at the module boundary. The suite a
    live vendor the default rather than an opt-in switch, once its quota cost is understood.
 2. ✅ **Self-hosted basemap** supported (V0.2.9): `MAPPYMAKEY_TILES_URL` plus [docs/tiles.md](docs/tiles.md).
    Remainder: pick a permanent home for the 232 MB ZA extract and serve it over TLS.
-3. Split `app.py` into `ui/` and planner functions; the payload builder already shows the shape.
+3. ✅ **`app.py` split** into a 150-line page plus planning and view modules (V0.2.12,
+   [ADR 0010](docs/adr/0010-splitting-app-py.md)). Next in line: `Garages.py`.
 4. Verify off-route recalculation on a real drive (ADR 0007 is implemented but untested on road).
 5. Snapshot cache: last plan in `localStorage`, rendered with an "as of" badge when the network drops.
 
@@ -215,18 +219,26 @@ Everything that talks to a provider is faked at the module boundary. The suite a
 ## Repo layout
 
 ```
-app.py             Streamlit entry point: forms, orchestration, trip summary
+app.py             the running order of one screen: shell → form → plan → summary → map → stop
+shell.py           page CSS, session defaults, and "the route changed" bookkeeping
+form_view.py       the planning form; returns PlanInputs instead of leaking globals
+route_view.py      route summary, incident counts, detour outcome, every warning
+stop_view.py       the selected stop: alternatives fetch, picker, reroute
+station_view.py    station popup markup + the nearby-stations component
+incident_view.py   incident marker colour and popup markup
+trip_planning.py   plan pipeline, source merge, live detour, off-route recalculation
+trip_data.py       the st.cache_data wrappers — one place where every TTL lives
 map_payload.py     pure payload builders — geometry, bounds, manoeuvre table (unit-tested)
 map_view.py        mounts the MapLibre island
 ui/                map_component.js + map_component.css (the client island)
 routing.py         geocoding and directions (OpenRouteService)
 Garages.py         fuel-station corridor search and fuel-stop planning
 alternatives.py    nearby-station search, stop replacement, recalculation
-incidents.py       live incident feed, placement on the route, avoidance
+incidents.py       live incident feed, placement on the route, avoidance, merge
 links.py           Google Maps / Waze deep links (no keys, no tiles)
-core/              provider boundary + usage accounting (tested, not yet wired)
+core/              provider boundary + usage accounting
 tools/             live-API spike scripts + the dev PMTiles server (serve_tiles.py)
-tests/             247 tests
+tests/             285 tests
 docs/adr/          decision records, including failed verifications
 docs/tiles.md      how to extract and serve your own basemap
 ```
