@@ -175,11 +175,43 @@ def _ors_route(start, end, waypoints=None, avoid_polygons=None):
     }
 
 
+# An upstream outage should degrade, not fail. If the configured provider cannot
+# be reached at all, retry once on a fallback vendor. This is not hypothetical:
+# api.heigit.org and api.openrouteservice.org resolve to one host (129.206.5.53)
+# and both refused connections on 2026-12-04, taking geocoding and routing down
+# together. Set ROUTING_FALLBACK=none / PLACES_FALLBACK=none to opt out.
+UNREACHABLE = (requests.ConnectionError, requests.Timeout)
+DEFAULT_FALLBACK = "geoapify"
+
+
+def _fallback(getter, env_name):
+    """The fallback provider, or None when disabled or unusable.
+
+    The broad except is deliberate: a fallback that cannot be constructed
+    (unknown name, missing key) must not mask the original outage error, so it
+    simply returns None and the caller re-raises.
+    """
+    name = (os.getenv(env_name) or DEFAULT_FALLBACK).strip().lower()
+    if name in {"", "none", "off", "disabled"}:
+        return None
+    try:
+        return getter(name)
+    except Exception:
+        return None
+
+
 def geocode(place, *, plan_id=None):
     """Geocode through the configured ``PlacesProvider`` (ADR 0005)."""
     from core.providers import get_places_provider
 
-    return get_places_provider().geocode(place, plan_id=plan_id)
+    provider = get_places_provider()
+    try:
+        return provider.geocode(place, plan_id=plan_id)
+    except UNREACHABLE:
+        fallback = _fallback(get_places_provider, "PLACES_FALLBACK")
+        if fallback is None or fallback.name == provider.name:
+            raise
+        return fallback.geocode(place, plan_id=plan_id)
 
 
 def get_route(
@@ -200,11 +232,25 @@ def get_route(
     """
     from core.providers import get_routing_provider
 
-    return get_routing_provider().route(
-        start,
-        end,
-        waypoints=tuple(waypoints or ()),
-        avoid_polygons=avoid_polygons,
-        use_traffic=use_traffic,
-        plan_id=plan_id,
-    )
+    provider = get_routing_provider()
+    try:
+        return provider.route(
+            start,
+            end,
+            waypoints=tuple(waypoints or ()),
+            avoid_polygons=avoid_polygons,
+            use_traffic=use_traffic,
+            plan_id=plan_id,
+        )
+    except UNREACHABLE:
+        fallback = _fallback(get_routing_provider, "ROUTING_FALLBACK")
+        if fallback is None or fallback.name == provider.name:
+            raise
+        return fallback.route(
+            start,
+            end,
+            waypoints=tuple(waypoints or ()),
+            avoid_polygons=avoid_polygons,
+            use_traffic=use_traffic,
+            plan_id=plan_id,
+        )

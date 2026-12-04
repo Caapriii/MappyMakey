@@ -10,6 +10,7 @@ import os
 
 from .base import ProviderUnavailable, PlacesProvider, RoutingProvider
 from .base import TrafficProvider, timed
+from .geoapify import GeoapifyPlacesProvider, GeoapifyRoutingProvider
 from .local import LocalTrafficProvider
 from .ors import ORSPlacesProvider, ORSRoutingProvider
 from .tomtom import (
@@ -21,10 +22,12 @@ from .tomtom import (
 ROUTING_PROVIDERS = {
     "ors": ORSRoutingProvider,
     "tomtom": TomTomRoutingProvider,
+    "geoapify": GeoapifyRoutingProvider,
 }
 PLACES_PROVIDERS = {
     "ors": ORSPlacesProvider,
     "tomtom": TomTomPlacesProvider,
+    "geoapify": GeoapifyPlacesProvider,
 }
 TRAFFIC_PROVIDERS = {
     "local": LocalTrafficProvider,

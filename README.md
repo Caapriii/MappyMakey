@@ -144,6 +144,7 @@ Decisions are recorded as ADRs, including the ones that *failed* verification.
 | [0005](docs/adr/0005-tomtom-orbis-provider-boundary.md) | TomTom Orbis behind a provider boundary + usage accounting. Gates G1/G3/G4 passed; **G2 (polygon avoidance) failed**, so avoid-polygons stay on ORS |
 | [0006](docs/adr/0006-maplibre-client-island.md) | MapLibre island in an `st.components.v2` component; folium retired |
 | [0007](docs/adr/0007-off-route-recalculation.md) | Off-route detection + recalculation *(implemented, not yet verified on a drive)* |
+| [0008](docs/adr/0008-provider-outage-fallback.md) | Degrade to a second vendor when the primary is unreachable — written during the 2026-12-04 HeiGIT outage |
 
 ---
 
@@ -175,6 +176,11 @@ Everything that talks to a provider is faked at the module boundary. The suite a
 ## Known limitations
 
 - **No auth.** It is a single-user app you run yourself. Don't expose it publicly as-is.
+- **The plan depends on providers.** Geocoding and routing come from HeiGIT's
+  OpenRouteService; on 2026-12-04 both its hosts refused connections and took every
+  plan with them, so unreachability now retries once on Geoapify (whose key is
+  already here for fuel stations) before failing. A 4xx is never retried elsewhere
+  — see [ADR 0008](docs/adr/0008-provider-outage-fallback.md).
 - **Basemap defaults to a public mirror.** Tiles come from Protomaps' Source Cooperative mirror unless
   `MAPPYMAKEY_TILES_URL` points somewhere better. [docs/tiles.md](docs/tiles.md) has the extract and
   serving recipe — measured 232 MB for South Africa at `--maxzoom=13`, and `tools/serve_tiles.py`
