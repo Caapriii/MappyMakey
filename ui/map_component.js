@@ -14,7 +14,9 @@ import { Protocol } from "https://esm.sh/pmtiles@4.5.0";
 import { layers, namedFlavor } from "https://esm.sh/@protomaps/basemaps@5.7.2";
 
 // build.protomaps.com sends no CORS headers; Source Cooperative does.
-const TILESET =
+// Both are only defaults: `payload.tiles.url` wins, so a self-hosted extract
+// (see docs/tiles.md) needs no code change.
+const DEFAULT_TILESET =
   "pmtiles://https://data.source.coop/protomaps/openstreetmap/v4.pmtiles";
 const GLYPHS =
   "https://protomaps.github.io/basemaps-assets/fonts/{fontstack}/{range}.pbf";
@@ -53,13 +55,18 @@ const instances = new WeakMap();
 // than left watching GPS and drawing into a detached map.
 let primary = null;
 
-function buildStyle() {
+function buildStyle(tiles) {
+  const config = tiles || {};
   return {
     version: 8,
-    glyphs: GLYPHS,
-    sprite: SPRITE,
+    glyphs: config.glyphs || GLYPHS,
+    sprite: config.sprite || SPRITE,
     sources: {
-      basemap: { type: "vector", url: TILESET, attribution: ATTRIBUTION },
+      basemap: {
+        type: "vector",
+        url: config.url || DEFAULT_TILESET,
+        attribution: ATTRIBUTION,
+      },
     },
     layers: layers("basemap", namedFlavor("dark"), { lang: "en" }),
   };
@@ -883,7 +890,7 @@ export default function (component) {
 
     const map = new maplibregl.Map({
       container: canvas,
-      style: buildStyle(),
+      style: buildStyle(payload.tiles),
       center: [24.5, -29.0],
       zoom: 5,
       attributionControl: { compact: true },

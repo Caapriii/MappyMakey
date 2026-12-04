@@ -175,8 +175,10 @@ Everything that talks to a provider is faked at the module boundary. The suite a
 ## Known limitations
 
 - **No auth.** It is a single-user app you run yourself. Don't expose it publicly as-is.
-- **Tiles are hotlinked** from Protomaps' Source Cooperative mirror. Fine for development — Protomaps
-  discourages hotlinking — production should self-host a Southern Africa extract (`--maxzoom=14`).
+- **Basemap defaults to a public mirror.** Tiles come from Protomaps' Source Cooperative mirror unless
+  `MAPPYMAKEY_TILES_URL` points somewhere better. [docs/tiles.md](docs/tiles.md) has the extract and
+  serving recipe — measured 232 MB for South Africa at `--maxzoom=13`, and `tools/serve_tiles.py`
+  covers the fact that PMTiles needs HTTP Range.
 - **`app.py` is still a large script.** UI, orchestration and formatting live together. Splitting it
   is on the roadmap, not done.
 - **`core/` is wired for routing and places, not yet for traffic.** `routing.geocode()` and
@@ -194,7 +196,8 @@ Everything that talks to a provider is faked at the module boundary. The suite a
 
 1. ✅ **Provider boundary wired** for routing and places (V0.2.8). Remainder: merge vendor traffic
    with the community feed (ADR 0005 decision 4).
-2. Self-host the basemap (ZA PMTiles extract + Caddy) so nothing depends on someone else's bucket.
+2. ✅ **Self-hosted basemap** supported (V0.2.9): `MAPPYMAKEY_TILES_URL` plus [docs/tiles.md](docs/tiles.md).
+   Remainder: pick a permanent home for the 232 MB ZA extract and serve it over TLS.
 3. Split `app.py` into `ui/` and planner functions; the payload builder already shows the shape.
 4. Verify off-route recalculation on a real drive (ADR 0007 is implemented but untested on road).
 5. Snapshot cache: last plan in `localStorage`, rendered with an "as of" badge when the network drops.
@@ -214,9 +217,10 @@ alternatives.py    nearby-station search, stop replacement, recalculation
 incidents.py       live incident feed, placement on the route, avoidance
 links.py           Google Maps / Waze deep links (no keys, no tiles)
 core/              provider boundary + usage accounting (tested, not yet wired)
-tools/             live-API spike scripts
-tests/             228 tests
+tools/             live-API spike scripts + the dev PMTiles server (serve_tiles.py)
+tests/             247 tests
 docs/adr/          decision records, including failed verifications
+docs/tiles.md      how to extract and serve your own basemap
 ```
 
 ---

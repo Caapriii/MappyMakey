@@ -4,11 +4,29 @@ Registers an ``st.components.v2`` component once, then mounts it with a
 JSON payload built by :mod:`map_payload`. Nothing here knows about folium.
 """
 
+import os
 from pathlib import Path
 
 import streamlit as st
 
 UI_DIR = Path(__file__).resolve().parent / "ui"
+
+# Where the basemap comes from. The default is the public Protomaps mirror we
+# develop against; point MAPPYMAKEY_TILES_URL at a self-hosted extract (see
+# docs/tiles.md) to stop depending on someone else's bucket.
+TILES_ENV = "MAPPYMAKEY_TILES_URL"
+DEFAULT_TILES = (
+    "https://data.source.coop/protomaps/openstreetmap/v4.pmtiles"
+)
+
+
+def tiles_config():
+    """The tileset the island should read, normalised to a pmtiles:// URL."""
+    configured = (os.getenv(TILES_ENV) or "").strip()
+    url = configured or DEFAULT_TILES
+    if not url.startswith("pmtiles://"):
+        url = f"pmtiles://{url}"
+    return {"url": url, "self_hosted": bool(configured)}
 
 _MAP_HTML = """
     <link rel="stylesheet"
@@ -46,9 +64,11 @@ def render_map(payload, key="trip-map", height=460, on_stop_click=None):
     callbacks = {}
     if on_stop_click is not None:
         callbacks["on_stop_click_change"] = on_stop_click
+    data = dict(payload)
+    data.setdefault("tiles", tiles_config())
     return MAP_COMPONENT(
         key=key,
-        data=payload,
+        data=data,
         height=height,
         **callbacks,
     )
