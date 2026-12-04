@@ -11,6 +11,12 @@ if str(ROOT) not in sys.path:
 
 
 @pytest.fixture(autouse=True)
+def _isolate_usage_db(tmp_path, monkeypatch):
+    """Keep provider accounting out of the repo during tests."""
+    monkeypatch.setenv("MAPPYMAKEY_USAGE_DB", str(tmp_path / "usage.db"))
+
+
+@pytest.fixture(autouse=True)
 def _clear_streamlit_cache():
     """Stop st.cache_data from leaking state between tests."""
     yield

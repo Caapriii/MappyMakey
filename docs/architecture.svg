@@ -113,7 +113,7 @@
   <!-- ============ Band D: core/ ============ -->
   <rect x="40" y="706" width="1040" height="56" rx="12" fill="#f3f4f6" stroke="#d1d5db" stroke-dasharray="6 4"/>
   <text x="64" y="726" font-size="12" font-weight="600" fill="#374151">core/ — provider boundary: TomTom Orbis · ORS · local feed behind protocols, with SQLite usage accounting</text>
-  <text x="64" y="746" font-size="10.5" fill="#6b7280">Built and tested (ADR 0005) but not wired to the UI yet: app.py still calls OpenRouteService directly. This is the next milestone.</text>
+  <text x="64" y="746" font-size="10.5" fill="#6b7280">Wired for routing and places: ROUTING_PROVIDER / PLACES_PROVIDER switch the vendor by config. Merging vendor traffic with the community feed is next.</text>
 
   <!-- ============ Flows ============ -->
   <!-- page shell <-> app layer -->

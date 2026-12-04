@@ -179,8 +179,11 @@ Everything that talks to a provider is faked at the module boundary. The suite a
   discourages hotlinking — production should self-host a Southern Africa extract (`--maxzoom=14`).
 - **`app.py` is still a large script.** UI, orchestration and formatting live together. Splitting it
   is on the roadmap, not done.
-- **`core/` is not wired.** The provider boundary (TomTom Orbis / ORS / local feed behind protocols,
-  with SQLite usage accounting) is built and tested, but `app.py` still calls ORS directly.
+- **`core/` is wired for routing and places, not yet for traffic.** `routing.geocode()` and
+  `routing.get_route()` resolve `core.providers`, so `ROUTING_PROVIDER` / `PLACES_PROVIDER` switch
+  the vendor by config, with usage accounting on every paid call. The community incident feed
+  deliberately stays its own source — merging it with vendor traffic is ADR 0005 decision 4 and is
+  not done (`incidents.traffic_incidents()` is the seam for the other half).
 - **Guidance is lite**: road names and distances, no turn verbs or lane guidance.
 - **Phone use requires HTTPS**; without a secure context there is no GPS and no wake lock.
 - **Battery**: WebGL vector rendering costs more than raster tiles on a long drive.
@@ -189,7 +192,8 @@ Everything that talks to a provider is faked at the module boundary. The suite a
 
 ## Roadmap
 
-1. Wire the provider boundary so TomTom traffic/guidance can be switched on by config.
+1. ✅ **Provider boundary wired** for routing and places (V0.2.8). Remainder: merge vendor traffic
+   with the community feed (ADR 0005 decision 4).
 2. Self-host the basemap (ZA PMTiles extract + Caddy) so nothing depends on someone else's bucket.
 3. Split `app.py` into `ui/` and planner functions; the payload builder already shows the shape.
 4. Verify off-route recalculation on a real drive (ADR 0007 is implemented but untested on road).

@@ -66,7 +66,7 @@ def test_tomtom_traffic_without_route_points_is_a_no_op(monkeypatch):
 
 def test_ors_routing_records_one_billable_call(monkeypatch, usage_db):
     monkeypatch.setattr(
-        "core.providers.ors.get_route",
+        "core.providers.ors._ors_route",
         lambda start, end, waypoints, avoid_polygons: {
             "points": [start, end],
             "distance_km": 12.0,
@@ -90,7 +90,7 @@ def test_ors_refuses_traffic_routing_instead_of_pretending():
 
 def test_ors_places_geocodes_and_records(monkeypatch, usage_db):
     monkeypatch.setattr(
-        "core.providers.ors.geocode", lambda text: (-26.2, 28.0)
+        "core.providers.ors._ors_geocode", lambda text: (-26.2, 28.0)
     )
 
     point = providers.get_places_provider().geocode("Sandton")

@@ -127,3 +127,23 @@ and from not re-requesting geometry we already hold, not from assuming a leaner 
   whole route to one bad station is worse than losing the traffic layer.
 - Vendor pricing remains external; the dashboard is unit-accurate until a
   quote populates `price_list`.
+
+## Implementation status (V0.2.8)
+
+Decision 2 is now true in code, for two of the three protocols:
+
+| Protocol | Wired | How |
+|---|---|---|
+| `RoutingProvider` | yes | `routing.get_route()` → `get_routing_provider()`; raw ORS kept as `routing._ors_route()` |
+| `PlacesProvider` | yes | `routing.geocode()` → `get_places_provider()`; raw ORS kept as `routing._ors_geocode()` |
+| `TrafficProvider` | partial | `incidents.traffic_incidents(route_points)` exists and is tested, but the app still reads the community feed; merging the two is decision 4 |
+
+Two implementation notes worth keeping:
+
+* The provider import inside each facade is **local**. `core.providers.ors` imports
+  the raw ORS functions back out of `routing`, so a module-level import would be a
+  cycle; the local import also keeps `core` importable in either order.
+* `fetch_incidents()` was deliberately **not** turned into a provider call. It is
+  the community feed: it publishes everything and needs no corridor, whereas a
+  commercial traffic provider is corridor-scoped. Collapsing them into one source
+  would silently empty the feed whenever `TRAFFIC_PROVIDER` was set.

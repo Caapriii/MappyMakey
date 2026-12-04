@@ -468,6 +468,25 @@ def detour_budget_km(distance_km):
     )
 
 
+def traffic_incidents(route_points=None, plan_id=None):
+    """Live incidents through the configured ``TrafficProvider`` (ADR 0005).
+
+    ``fetch_incidents`` above is the community feed (trafficlive): it publishes
+    everything and needs no corridor, so it stays as it was. A commercial
+    provider is corridor-scoped, which is why this one takes the route.
+
+    Merging the two — community items deduped against vendor items — is
+    ADR 0005 decision 4 and is not implemented yet. Until it is, the app reads
+    the community feed and this function is the seam for the other source.
+    """
+    from core.providers import get_traffic_provider
+
+    return get_traffic_provider().incidents(
+        route_points=route_points,
+        plan_id=plan_id,
+    )
+
+
 def place_incidents(items, route_points, steps, corridor_km=10.0, geocoder=None):
     """Resolve, snap and keep only the incidents that can be drawn on the map."""
     resolve_landmarks(items, geocoder=geocoder)

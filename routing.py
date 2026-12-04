@@ -97,8 +97,8 @@ def _preferred_feature(features):
     return features[0]
 
 
-def geocode(place):
-    """Turn a place name into (lat, lon), or None if not found."""
+def _ors_geocode(place):
+    """Raw ORS geocode. Only ``core.providers.ors`` may call this."""
     r = requests.get(
         GEOCODE_URL,
         params={
@@ -117,8 +117,8 @@ def geocode(place):
     return lat, lon
 
 
-def get_route(start, end, waypoints=None, avoid_polygons=None):
-    """Get a driving route through ordered (lat, lon) waypoints.
+def _ors_route(start, end, waypoints=None, avoid_polygons=None):
+    """Raw ORS directions. Only ``core.providers.ors`` may call this.
 
     ``avoid_polygons`` is a GeoJSON Polygon/MultiPolygon (e.g. around live
     road closures) that ORS must route around. Per-step road names are
@@ -173,3 +173,38 @@ def get_route(start, end, waypoints=None, avoid_polygons=None):
         "duration_h": summary["duration"] / 3600,
         "steps": steps,
     }
+
+
+def geocode(place, *, plan_id=None):
+    """Geocode through the configured ``PlacesProvider`` (ADR 0005)."""
+    from core.providers import get_places_provider
+
+    return get_places_provider().geocode(place, plan_id=plan_id)
+
+
+def get_route(
+    start,
+    end,
+    waypoints=None,
+    avoid_polygons=None,
+    *,
+    use_traffic=False,
+    plan_id=None,
+):
+    """Route through the configured ``RoutingProvider`` (ADR 0005).
+
+    The import is deliberately local: ``core.providers.ors`` imports the raw
+    ORS functions above, so a module-level import here would be a cycle. Every
+    existing caller keeps calling this and automatically gets whatever
+    ``ROUTING_PROVIDER`` names.
+    """
+    from core.providers import get_routing_provider
+
+    return get_routing_provider().route(
+        start,
+        end,
+        waypoints=tuple(waypoints or ()),
+        avoid_polygons=avoid_polygons,
+        use_traffic=use_traffic,
+        plan_id=plan_id,
+    )

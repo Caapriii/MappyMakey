@@ -1,6 +1,6 @@
 """OpenRouteService adapters: hosted today, self-hosted later (ADR 0002)."""
 
-from routing import AVOID_MAX_ROUTE_KM, geocode, get_route
+from routing import AVOID_MAX_ROUTE_KM, _ors_geocode, _ors_route
 
 from .base import ProviderUnavailable, timed
 
@@ -29,7 +29,7 @@ class ORSRoutingProvider:
         return timed(
             self.name,
             "routing",
-            lambda: get_route(
+            lambda: _ors_route(
                 start,
                 end,
                 waypoints=list(waypoints),
@@ -53,7 +53,7 @@ class ORSPlacesProvider:
         return timed(
             self.name,
             "geocode",
-            lambda: geocode(text),
+            lambda: _ors_geocode(text),
             unit_kind="geocode",
             plan_id=plan_id,
         )
