@@ -30,6 +30,11 @@ const SOURCE = {
 const ROUTE_COLOR = "#4ea1ff";
 const ROUTE_GREY = "#8b95a5";
 
+// Hover cards are a pointer-device affordance; touch devices keep tap-to-open.
+const HOVER_CAPABLE =
+  typeof window.matchMedia === "function" &&
+  window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+
 // Off-route detection. 80 m clears town GPS noise but is far narrower than any
 // real wrong turn, so a bad fix cannot cost a routing call on its own.
 const OFF_ROUTE_KM = 0.08;
@@ -132,16 +137,52 @@ function markerElement(kind, extra, color) {
 }
 
 function addPoint(map, position, kind, options) {
-  const { html, extra, onTap, color } = options || {};
+  const { html, extra, onTap, color, clickPopup = true } = options || {};
   const element = markerElement(kind, extra, color);
   const marker = new maplibregl.Marker({ element, anchor: "center" })
     .setLngLat([position.lon, position.lat])
     .addTo(map);
 
   if (html) {
-    marker.setPopup(
-      new maplibregl.Popup({ offset: 16, maxWidth: "320px" }).setHTML(html),
-    );
+    const popup = new maplibregl.Popup({ offset: 18, maxWidth: "320px" })
+      .setHTML(html);
+    // Stops set clickPopup: false. Their tap selects the stop, which reruns the
+    // script and rebuilds the markers — a click popup would open and vanish.
+    if (clickPopup) marker.setPopup(popup);
+
+    // folium showed these on hover, so match that — but only on devices that
+    // actually hover. On touch, a synthesized mouseenter would open the popup
+    // and the tap would toggle it straight back closed.
+    if (HOVER_CAPABLE) {
+      let closeTimer = null;
+      let cardWired = false;
+      const cancelClose = () => {
+        if (closeTimer) {
+          clearTimeout(closeTimer);
+          closeTimer = null;
+        }
+      };
+      const scheduleClose = () => {
+        cancelClose();
+        // Grace period so the pointer can travel from the dot onto the card.
+        closeTimer = setTimeout(() => {
+          if (popup.isOpen()) popup.remove();
+        }, 160);
+      };
+      element.addEventListener("mouseenter", () => {
+        cancelClose();
+        if (!popup.isOpen()) popup.addTo(map);
+      });
+      element.addEventListener("mouseleave", scheduleClose);
+      popup.on("open", () => {
+        if (cardWired) return;
+        const card = popup.getElement();
+        if (!card) return;
+        card.addEventListener("mouseenter", cancelClose);
+        card.addEventListener("mouseleave", scheduleClose);
+        cardWired = true;
+      });
+    }
   }
   if (onTap) element.addEventListener("click", onTap);
   return marker;
@@ -209,6 +250,7 @@ function drawMarkers(map, instance, payload, onStopTap) {
         addPoint(map, stop, "stop", {
           html: stop.html,
           extra: stop.selected ? "is-selected" : "",
+          clickPopup: false,
           onTap: onStopTap ? () => onStopTap(stop.id) : null,
         }),
       );

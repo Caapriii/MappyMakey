@@ -211,9 +211,70 @@
   }
 }
 
-/* Popup content comes from app.py as light-theme HTML; keep it readable. */
+/* Popups. The island is mounted in a shadow root, so Streamlit's dark-theme
+   text colour was inheriting into MapLibre's white popup panel: light text on
+   a light background. Paint both explicitly instead of inheriting anything. */
 .maplibregl-popup-content {
   max-width: 320px;
+  padding: 0.7rem 0.8rem;
+  border-radius: 0.5rem;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: #10161f;
+  color: #e8eef7;
   font-size: 0.85rem;
-  line-height: 1.35;
+  line-height: 1.4;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.55);
+}
+
+.maplibregl-popup-content strong {
+  color: #ffffff;
+}
+
+.maplibregl-popup-content a {
+  color: #7fb2ff;
+}
+
+.maplibregl-popup-content hr {
+  margin: 0.45rem 0;
+  border: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.maplibregl-popup-content ul {
+  margin: 0.3rem 0;
+  padding-left: 1.1rem;
+}
+
+.maplibregl-popup-close-button {
+  width: 24px;
+  height: 24px;
+  border-radius: 0.35rem;
+  color: #c8d3e0;
+  font-size: 1rem;
+}
+
+.maplibregl-popup-close-button:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+/* The arrow has to match the dark panel on every anchor side. */
+.maplibregl-popup-anchor-bottom .maplibregl-popup-tip,
+.maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip,
+.maplibregl-popup-anchor-bottom-right .maplibregl-popup-tip {
+  border-top-color: #10161f;
+}
+
+.maplibregl-popup-anchor-top .maplibregl-popup-tip,
+.maplibregl-popup-anchor-top-left .maplibregl-popup-tip,
+.maplibregl-popup-anchor-top-right .maplibregl-popup-tip {
+  border-bottom-color: #10161f;
+}
+
+.maplibregl-popup-anchor-left .maplibregl-popup-tip {
+  border-right-color: #10161f;
+}
+
+.maplibregl-popup-anchor-right .maplibregl-popup-tip {
+  border-left-color: #10161f;
 }
