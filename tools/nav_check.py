@@ -116,6 +116,90 @@ def main(argv=None):
     return run(args.port, args.executable, args.cdp)
 
 
+def drive_incident_taps(page, check):
+    """A closure's road stretch is a *canvas* line, and a thumb aims at the line.
+
+    It used to have no listener at all: the only tappable part was the dot at one
+    end, so on a phone the bubble did nothing (ADR 0026). These are the checks that
+    would have caught it — they aim by projecting real coordinates through the
+    island's own map, not at guessed pixels.
+
+    The click is dispatched **on the canvas element** rather than hit-tested through
+    the page: the harness's canvas is sized 430x300 inside an 892 px map (MapLibre
+    measured it before the harness gave it height), so nothing inside it is
+    hit-testable and a raw click there becomes a 1 px map drag. Dispatching on the
+    canvas is what a thumb on the stretch delivers; the hit geometry is asserted
+    separately below, so the two halves of the bug are both covered.
+    """
+
+    def at(lat, lon=LON):
+        return page.evaluate(
+            "(args) => window.__project(args.lat, args.lon)",
+            {"lat": lat, "lon": lon},
+        )
+
+    def covered(point):
+        return page.evaluate(
+            "(args) => window.__q(args.map).__mmInstance.map"
+            ".queryRenderedFeatures([args.x, args.y], { layers: [args.layer] })"
+            ".length",
+            {"x": point[0], "y": point[1], "map": ".mm-map", "layer": "mm-incident-hit"},
+        )
+
+    def tap(point):
+        page.evaluate(
+            "(args) => { const canvas = window.__q(args.sel);"
+            " canvas.dispatchEvent(new MouseEvent(args.kind, { bubbles: true,"
+            " clientX: args.x, clientY: args.y })); }",
+            {"sel": ".maplibregl-canvas", "kind": "click",
+             "x": point[0], "y": point[1]},
+        )
+        page.wait_for_timeout(300)
+        return page.evaluate("window.__popup()")
+
+    # The stretch carries a tap target at all: the layer exists and the projected
+    # point is inside it. This is the half that was missing before.
+    check(
+        "a closure's road stretch has a tap target",
+        covered(at(lat_of(175))),
+        1,
+    )
+
+    opened = tap(at(lat_of(175)))  # on the stretch, well clear of the dot
+    check(
+        "tapping it opens the closure's card",
+        "Closed for repairs" in opened,
+        True,
+    )
+
+    card_x = page.evaluate(
+        "(args) => { const el = window.__q(args.sel);"
+        " if (!el) return null;"
+        " const box = el.getBoundingClientRect();"
+        " return Math.round(box.x + box.width / 2); }",
+        {"sel": ".maplibregl-popup"},
+    )
+    dot_x = at(lat_of(150))[0]
+    # The card is anchored on the incident's dot, not on the finger: a card under the
+    # thumb that just covered it is a card nobody can read.
+    check(
+        "and it is anchored on the incident's dot",
+        card_x is not None and abs(card_x - dot_x) <= 60,
+        True,
+    )
+
+    still = page.evaluate(
+        "(args) => { const dot = window.__q(args.sel);"
+        " if (!dot) return null; dot.click(); return window.__popup(); }",
+        {"sel": ".mm-dot--incident"},
+    )
+    check("the dot still opens the same card", "Closed for repairs" in still, True)
+
+    # A tap on the road elsewhere dismisses it (closeOnClick is off, so this is the
+    # island's own responsibility).
+    check("a tap on the road elsewhere closes it", tap(at(lat_of(60))), "")
+
+
 def drive(page, check):
     """Push one scripted drive through the island and assert the readouts."""
     mute = page.locator('[data-role="mute"]')
@@ -140,6 +224,9 @@ def drive(page, check):
     )
 
     planning_height = page.evaluate("window.__nav()")["sheetHeight"]
+
+    # Before the drive: the map is drawn, so the incident stretches can be tapped.
+    drive_incident_taps(page, check)
 
     page.click('[data-role="start"]')
     page.wait_for_timeout(300)

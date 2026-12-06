@@ -514,10 +514,17 @@ export function otherEconomyUnit(unit) {
 // One Feature per incident that knows the road stretch it affects. Only a
 // vendor incident has geometry; the community feed publishes a point, so its
 // dot stays the only thing drawn for it.
+//
+// Each feature also carries what a *tap on the line* needs, because that tap is a
+// canvas event with no marker to ask: which incident it is, where that incident's
+// dot sits (the card opens there, so it never lands under the thumb), and the popup
+// HTML, which is built and tested in Python.
 export function incidentLineCollection(incidents) {
   const features = [];
-  for (const incident of incidents || []) {
-    if (!Array.isArray(incident.line) || incident.line.length < 2) continue;
+  (incidents || []).forEach((incident, index) => {
+    // A `return` rather than a `continue`: this is a callback, and `continue` is a
+    // syntax error here (which the island reports as nothing working at all).
+    if (!Array.isArray(incident.line) || incident.line.length < 2) return;
     features.push({
       type: "Feature",
       geometry: { type: "LineString", coordinates: incident.line },
@@ -527,8 +534,15 @@ export function incidentLineCollection(incidents) {
         color: incident.color || "#607d8b",
         solid: Boolean(incident.solid),
         magnitude: Number(incident.magnitude ?? 0),
+        // Index into payload.incidents, so the line and its dot agree on which
+        // incident they are.
+        index,
+        lat: Number(incident.lat),
+        lon: Number(incident.lon),
+        html: String(incident.html || ""),
+        label: String(incident.label || ""),
       },
     });
-  }
+  });
   return { type: "FeatureCollection", features };
 }

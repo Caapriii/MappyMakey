@@ -127,9 +127,6 @@ function redraw(instance, ui, payload, setTriggerValue) {
     instance.totalKm = instance.cum.length
       ? instance.cum[instance.cum.length - 1]
       : 0;
-    // Where the fuel stops and incidents sit along this line, measured once: the
-    // next-point card reads it on every fix.
-    instance.routePoints = collectRoutePoints(instance, payload);
     instance.recalcPending = false;
     instance.offRoute = false;
     instance.offRouteSince = null;
@@ -151,6 +148,22 @@ function redraw(instance, ui, payload, setTriggerValue) {
       updateBanner(instance, ui);
       updateNextPoint(instance, ui);
     }
+  }
+
+  // The next-point card's data: where the fuel stops and incidents sit along this
+  // line. Recomputed when the *line* changes (the km offsets are derived from it)
+  // **and** when the markers do — a plan arrives in two phases, the road first and
+  // incidents a rerun later (ADR 0019), so keying on the geometry alone left the
+  // card permanently empty on a real plan.
+  const pointsKey = [
+    signature,
+    JSON.stringify((payload.incidents || []).map((item) => [item.lat, item.lon])),
+    (payload.stops || []).length,
+  ].join("|");
+  if (pointsKey !== instance.pointsKey) {
+    instance.pointsKey = pointsKey;
+    instance.routePoints = collectRoutePoints(instance, payload);
+    updateNextPoint(instance, ui);
   }
 
   // The sheet's numbers are drawn on every render, not only while driving: in
@@ -233,6 +246,7 @@ export default function (component) {
       // Every marked thing on this route — fuel stops and incidents — measured
       // along it once per route (collectRoutePoints in map_nav.js).
       routePoints: [],
+      pointsKey: null,
       nextPointKey: null,
       totalKm: 0,
       totals: {},
@@ -339,6 +353,9 @@ export default function (component) {
 
     map.on("load", () => {
       installLayers(map);
+      // The incident stretches need their own tap path: they are canvas, and a
+      // thumb aims at the bubble rather than at the dot at one end of it.
+      installIncidentTaps(map, instance);
       instance.ready = true;
       redraw(instance, ui, instance.pending || payload, setTriggerValue);
       // Streamlit animates the plan form opening and closing, so the space above

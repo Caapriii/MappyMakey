@@ -426,9 +426,19 @@
 
 /* Colour is data-driven: closures dark red, crashes orange, protests purple,
    hazards amber, roadworks slate, congestion blue. Python decides, the island
-   paints. Falling back to red keeps an unknown category visible. */
+   paints. Falling back to red keeps an unknown category visible.
+
+   Incidents are also the one marker a driver reaches for mid-plan ("what is that
+   closure?"), and a point-only incident has no stretch to tap: the dot is the
+   whole target. 22 px with a 48 px ring, not the 18/34 every other dot uses. */
 .mm-dot--incident {
+  width: 22px;
+  height: 22px;
   background: var(--mm-dot-color, var(--mm-danger));
+}
+
+.mm-dot--incident::after {
+  inset: -13px;
 }
 
 /* Placed approximately rather than at the exact spot: dashed ring, muted. */

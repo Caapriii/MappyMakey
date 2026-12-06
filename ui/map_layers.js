@@ -22,6 +22,11 @@ const SOURCE = {
 };
 const ROUTE_COLOR = "#4ea1ff";
 const ROUTE_GREY = "#8b95a5";
+// The invisible thumb target over an incident's road stretch. The painted line is
+// ~5 px wide — a pointer can hit that, a thumb cannot — so taps land on this
+// instead, and the visible style never has to be widened to be usable.
+const INCIDENT_HIT = "mm-incident-hit";
+const INCIDENT_HIT_WIDTH = 30;
 
 let protocolReady = false;
 // Marker -> popup, so a marker removed by a replan takes its card with it.
@@ -133,6 +138,22 @@ function installLayers(map) {
       "line-dasharray": [2, 2],
     },
   });
+
+  // The tap target: same geometry as both stretches above, wide enough for a
+  // thumb, and all but invisible. Opacity is 0.01 rather than 0 because a layer
+  // that paints nothing is not always hit-tested, and "usually tappable" is the
+  // bug this layer exists to fix.
+  map.addLayer({
+    id: INCIDENT_HIT,
+    type: "line",
+    source: SOURCE.incidents,
+    layout: { "line-cap": "round", "line-join": "round" },
+    paint: {
+      "line-color": "#000000",
+      "line-width": INCIDENT_HIT_WIDTH,
+      "line-opacity": 0.01,
+    },
+  });
 }
 
 function markerElement(kind, extra, color) {
@@ -151,7 +172,14 @@ function addPoint(map, position, kind, options) {
     .addTo(map);
 
   if (html) {
-    const popup = new maplibregl.Popup({ offset: 18, maxWidth: "320px" })
+    const popup = new maplibregl.Popup({
+      offset: 18,
+      maxWidth: "320px",
+      // Closing is done explicitly (see installIncidentTaps): a tap on an incident's
+      // road stretch *is* a map click, so MapLibre's own closeOnClick would shut the
+      // card on the very click that opened it.
+      closeOnClick: false,
+    })
       .setHTML(html);
     POPUPS.set(marker, popup);
 
@@ -268,6 +296,59 @@ function clearMarkers(list) {
     marker.remove();
   }
   list.length = 0;
+}
+
+// A tap on the coloured stretch is a canvas event, so there is no marker to ask:
+// the feature carries which incident it is (map_math.incidentLineCollection).
+//
+// The card it opens is the *dot's own popup* — same content, same anchor — so
+// tapping the bubble and tapping the dot can never show different things, and the
+// card never lands under the thumb that just covered it.
+function installIncidentTaps(map, instance) {
+  if (instance.incidentTaps) return;
+  instance.incidentTaps = true;
+
+  const incidentPopup = (index) => {
+    const marker = (instance.markers.incidents || [])[index];
+    return marker ? POPUPS.get(marker) : null;
+  };
+
+  map.on("click", INCIDENT_HIT, (event) => {
+    const feature = event.features && event.features[0];
+    if (!feature) return;
+    const popup = incidentPopup(Number(feature.properties.index));
+    if (!popup) return;
+    if (activeCard && activeCard !== popup) activeCard.remove();
+    activeCard = popup;
+    popup.setLngLat([
+      Number(feature.properties.lon),
+      Number(feature.properties.lat),
+    ]);
+    if (!popup.isOpen()) popup.addTo(map);
+  });
+
+  // Dismissal is ours because closeOnClick is off: a tap that lands on the map
+  // rather than on a stretch closes whatever card is open. A tap *on* the stretch
+  // is left to the handler above — hence the query rather than a flag, which would
+  // depend on which listener MapLibre happens to call first.
+  map.on("click", (event) => {
+    if (!activeCard || !activeCard.isOpen()) return;
+    const hit =
+      map.getLayer(INCIDENT_HIT) &&
+      map.queryRenderedFeatures(event.point, { layers: [INCIDENT_HIT] });
+    if (hit && hit.length) return;
+    activeCard.remove();
+  });
+
+  // A pointer device gets the same affordance a dot has: somewhere to aim.
+  if (HOVER_CAPABLE) {
+    map.on("mouseenter", INCIDENT_HIT, () => {
+      map.getCanvas().style.cursor = "pointer";
+    });
+    map.on("mouseleave", INCIDENT_HIT, () => {
+      map.getCanvas().style.cursor = "";
+    });
+  }
 }
 
 function drawRoute(map, payload) {

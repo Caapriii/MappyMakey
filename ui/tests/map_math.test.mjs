@@ -348,11 +348,54 @@ test("only incidents with a real road stretch become lines", () => {
     type: "LineString",
     coordinates: [[1, 2], [3, 4]],
   });
-  assert.deepEqual(feature.properties, {
-    color: "#abc",
-    solid: true,
-    magnitude: 2,
-  });
+  assert.equal(feature.properties.color, "#abc");
+  assert.equal(feature.properties.solid, true);
+  assert.equal(feature.properties.magnitude, 2);
+});
+
+/**
+ * A tap on the coloured stretch is a *canvas* event: there is no marker to ask, so
+ * the feature has to carry everything the card needs. This is the bug that made
+ * closures untappable on a phone — the line had no html and no anchor at all.
+ */
+test("a line carries what its tap needs: which incident, where its dot is, and the card", () => {
+  const incidents = [
+    {
+      line: [[28, -26], [28, -25.99]],
+      lat: -26,
+      lon: 28,
+      html: "<b>Closure</b>",
+      label: "closure",
+    },
+    // No stretch: a point incident, drawn as a dot only.
+    { line: null, lat: -26.5, lon: 28, html: "<b>Point</b>" },
+    {
+      line: [[28, -25], [28, -24.99]],
+      lat: -25,
+      lon: 28,
+      html: "<b>Crash</b>",
+      label: "crash",
+    },
+  ];
+
+  const [first, second] = incidentLineCollection(incidents).features;
+
+  // The dot's position, not the stretch's: the card opens where the dot is, so it
+  // never lands under the thumb that just tapped.
+  assert.deepEqual([first.properties.lat, first.properties.lon], [-26, 28]);
+  assert.equal(first.properties.html, "<b>Closure</b>");
+  assert.equal(first.properties.label, "closure");
+  // The index is into payload.incidents, so a client can find the marker that owns
+  // this stretch even when an earlier incident had no geometry.
+  assert.equal(first.properties.index, 0);
+  assert.equal(second.properties.index, 2);
+});
+
+test("a line with no popup html is still a line", () => {
+  const [feature] = incidentLineCollection([{ line: [[0, 0], [1, 1]] }]).features;
+
+  assert.equal(feature.properties.html, "");
+  assert.equal(feature.properties.label, "");
 });
 
 test("a line with no colour or magnitude still renders safely", () => {

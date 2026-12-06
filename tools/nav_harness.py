@@ -76,6 +76,14 @@ def route():
                 "lon": LON,
                 "tier": "exact",
                 "magnitude": 2,
+                # A surveyed stretch, as a vendor closure has: this is what makes
+                # the incident a *bubble* on the road rather than a dot, and it is
+                # the thing a thumb tries to tap (ADR 0026). The dot sits at the
+                # start of the queue, as a reported position usually does.
+                "line": [
+                    (points[incident_at - 5][0], LON),
+                    (points[incident_at + 35][0], LON),
+                ],
             }
         ],
         "distance_km": POINTS * STEP_DEG * 111.195,
@@ -137,6 +145,20 @@ STUBS = """
       },
     },
   });
+  // Where a coordinate lands on screen, from the island's own map: a test aims at
+  // what the driver sees rather than at a guessed pixel.
+  window.__project = (lat, lon) => {
+    const host = window.__q(".mm-map");
+    const instance = host && host.__mmInstance;
+    if (!instance || !instance.map) return null;
+    const point = instance.map.project([lon, lat]);
+    return [Math.round(point.x), Math.round(point.y)];
+  };
+  // The open card, as a driver reads it ("" when there is none).
+  window.__popup = () => {
+    const card = window.__q(".maplibregl-popup");
+    return card ? card.textContent.trim() : "";
+  };
   window.__triggers = [];
   // The island is mounted in a shadow root (see page_html), exactly as Streamlit
   // mounts it, so a test that wants the HUD has to walk the boundaries too.
@@ -238,6 +260,14 @@ def page_html():
     payload = build_payload(
         trip,
         sheet=sheet_model.trip_sheet(trip),
+        # The incident needs a card and a surveyed stretch, or the harness cannot
+        # exercise the tap path at all — which is how "closures are not tappable on
+        # a phone" survived 71 passing checks (ADR 0026).
+        incident_html=lambda incident: (
+            f"<strong>{incident.get('category', 'Incident')}</strong>"
+            f"<br>{incident.get('content', '')}"
+        ),
+        exact_tier="exact",
         # The sheet carries the trip's own form now (ADR 0013 phase 3), so the
         # harness has to send one or the island has nothing to edit with.
         plan=plan_inputs.plan_payload(
