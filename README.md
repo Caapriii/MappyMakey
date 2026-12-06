@@ -342,9 +342,13 @@ a fix snapping to an earlier pass of a route that doubles back) were both in the
 [`plan.md`](plan.md) is the single roadmap — phased, gated, and updated as phases land.
 Only two things are worth duplicating here:
 
-- **Done since v0.2.12:** provider boundary, self-hosted basemap support, the `app.py` and
-  `Garages.py` splits, the island owning the shell (planning in the sheet), turn-by-turn
-  guidance, vendored libraries, and a three-second plan (ADRs 0013, 0015–0019).
+- **Done since v0.3:** installable as a PWA — manifest, icons and the head tags Streamlit
+  will not give us (ADR 0023); user suggestions delivered as files, read with
+  `tools/suggestions.py` (ADR 0021); the fixed trip panel with the next-point card — "Fuel
+  stop in 45 km" (ADRs 0020, 0022); a start that defaults to the phone's position; and the
+  basemap served from our own origin, **12 s → 5 s cold** (ADR 0025). Before that: the
+  provider boundary, the `app.py`/`Garages.py`/island splits, turn-by-turn guidance,
+  vendored libraries and a three-second plan (ADRs 0013, 0015–0019).
 - **Not yet verified on a road:** off-route recalculation (ADR 0007) and the camera at
   speed. One test drive has been completed; its write-up is still pending.
 
