@@ -373,6 +373,11 @@ export default function (component) {
       // thumb aims at the bubble rather than at the dot at one end of it.
       installIncidentTaps(map, instance);
       instance.ready = true;
+      // A load-time mark, so "the map came up in N ms" is measured rather than
+      // remembered. tools/ui_audit.py reads it; nothing in the app depends on it.
+      if (typeof performance !== "undefined" && performance.mark) {
+        performance.mark("mm-ready");
+      }
       redraw(instance, ui, instance.pending || payload, setTriggerValue);
       // Streamlit animates the plan form opening and closing, so the space above
       // the map keeps changing for a moment after load. Settle the height again

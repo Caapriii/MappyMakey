@@ -216,7 +216,7 @@ prompts, arrival, the off-route countdown and the recalculate trigger:
 
 ```bash
 python tools/nav_harness.py --serve          # then poke window.__fix() by hand
-python tools/nav_check.py                    # 85 checks, no GPS needed
+python tools/nav_check.py                    # 87 checks, no GPS needed
 python tools/nav_check.py --cdp http://127.0.0.1:9222   # drive the visible window instead
 python tools/pwa_check.py                    # 22 checks: Chrome's own installability verdict
 python tools/ui_audit.py                     # the running app: tap sizes, contrast, geometry
@@ -271,13 +271,16 @@ Decisions are recorded as ADRs, including the ones that *failed* verification.
 | [0026](docs/adr/0026-a-closure-you-could-not-tap.md) | A closure's road stretch is tappable: a transparent hit layer over the line opens the dot's own card (the dot was the only listener, and on touch it is a 22 px target) |
 | [0027](docs/adr/0027-the-map-that-was-300-pixels-tall.md) | The map was 300 px tall in the harness because `.maplibregl-map` tied on specificity with `.mm-map__canvas` and won on document order: out-specify it, and watch the panel's height instead of sampling it |
 | [0028](docs/adr/0028-six-things-the-screen-was-getting-wrong.md) | The driver's dot is an arrow (it was the same blue circle as congestion), a pile of incidents is one card with a count, motion respects `prefers-reduced-motion`, the first screen shows where you are, the rail offers only what it can do, and landscape gets the whole width |
+| [0029](docs/adr/0029-which-channel-announces-the-turn.md) | Which channel announces the turn: `aria-live` on the card and pill only while the app's own voice is muted, so the two never speak at once (closes WCAG 4.1.3) |
+
+Decision records also have a [thematic index](docs/adr/README.md).
 
 ---
 
 ## Testing
 
-**404 Python tests + 52 JavaScript tests, no network access, ~8 seconds.** On top of those, two
-browser suites that need a real Chromium: 85 follow-loop checks (`tools/nav_check.py`) and 22
+**404 Python tests + 57 JavaScript tests, no network access, ~8 seconds.** On top of those, two
+browser suites that need a real Chromium: 87 follow-loop checks (`tools/nav_check.py`) and 22
 installability checks (`tools/pwa_check.py`). `tools/ui_audit.py` is the third: it drives the
 *running* app and measures what the screen is made of — hit sizes, WCAG contrast, clipped text,
 and whether the floating chrome has given way to the panel (see `docs/ui-review.md`).
@@ -436,7 +439,7 @@ tools/             live-API spikes, the dev PMTiles server (serve_tiles.py) and 
                    (suggestions.py), icon rendering (make_icons.py), the installability
                    check (pwa_check.py), the UI audit (ui_audit.py), and the plan's
                    phase timer (plan_timing.py)
-tests/             404 tests + 52 JS (node)
+tests/             404 tests + 57 JS (node)
 docs/adr/          decision records, including failed verifications
 docs/payload.md    the Python↔island contract: fields, triggers, invariants
 docs/tiles.md      how to extract and serve your own basemap

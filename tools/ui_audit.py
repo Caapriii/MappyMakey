@@ -213,6 +213,21 @@ SNAPSHOT = """() => {
       .length,
     popupFont: popup ? getComputedStyle(popup).fontFamily : null,
     pageScroll: document.documentElement.scrollHeight - window.innerHeight,
+    // Where the time went: the page's own milestones, and the mark the island
+    // writes when the style has loaded and the first route is drawn. This is a
+    // budget *this machine* can measure; a mid-range Android over the tunnel is the
+    // only honest answer for the product, and no number here replaces it.
+    timing: (() => {
+      const navigation = performance.getEntriesByType("navigation")[0];
+      const ready = performance.getEntriesByName("mm-ready")[0];
+      return {
+        domContentLoaded: navigation
+          ? Math.round(navigation.domContentLoadedEventEnd)
+          : null,
+        loadEvent: navigation ? Math.round(navigation.loadEventEnd) : null,
+        islandReady: ready ? Math.round(ready.startTime) : null,
+      };
+    })(),
     controls: controls,
     contrast: contrast,
     clipped: clipped,
@@ -228,6 +243,7 @@ def audit_state(page, name, check, out):
     page.screenshot(path=str(out / f"{name}.png"))
 
     print(f"--- {name} ({snap['mode'] or 'no panel'}, viewport {snap['viewport']})")
+    print("    timing (ms):", json.dumps(snap["timing"]))
     map_box = snap["map"]
     size = [map_box["w"], map_box["h"]] if map_box else None
     check(f"{name}: the canvas is the size of the map", snap["canvas"], size)
@@ -338,6 +354,17 @@ def run(app, out_dir, executable=None, start=(-26.2041, 28.0473), destination="D
         page.set_viewport_size({"width": 900, "height": 430})
         page.wait_for_timeout(2500)
         audit_state(page, "02a-landscape-plan", check, out)
+        # The other two shapes a phone is not: a car head unit and a tablet held
+        # upright. The audit already asserts the things that break at extremes
+        # (canvas == map, 44 px targets, contrast, chrome collisions), so the cost
+        # of covering them is two viewport sizes.
+        for label, size in (
+            ("02b-headunit", {"width": 1280, "height": 480}),
+            ("02c-tablet", {"width": 768, "height": 1024}),
+        ):
+            page.set_viewport_size(size)
+            page.wait_for_timeout(2500)
+            audit_state(page, label, check, out)
         page.set_viewport_size({"width": 430, "height": 900})
         page.wait_for_timeout(2000)
         # The vehicle settings live in the plan pane, so they are opened here: by

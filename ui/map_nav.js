@@ -36,9 +36,20 @@ const ICON_TARGET =
 // The mute button is the state, never the action: guidance starts muted, and a
 // driver glancing at the rail should read what the phone is *doing*, not what
 // tapping it would undo.
+//
+// It is also the gate for WCAG 2.2 AA 4.1.3 (Status Messages) — the one criterion
+// this screen used to miss (ADR 0029). The turn card and the next-point pill are
+// status: they change without focus and say what to do next. The app already has
+// its own voice for exactly that, so the live region is armed only while that voice
+// is off. Armed together, VoiceOver and speechSynthesis would read the same turn
+// over one speaker — a bug, not an accessibility feature.
 function paintMute(ui, instance) {
-  if (!ui.mute) return;
   const muted = Boolean(instance.muted);
+  const live = muted ? "polite" : "off";
+  for (const element of [ui.nav, ui.nextPoint]) {
+    if (element) element.setAttribute("aria-live", live);
+  }
+  if (!ui.mute) return;
   ui.mute.innerHTML = muted ? ICON_MUTED : ICON_SOUND;
   ui.mute.dataset.active = muted ? "true" : "false";
   ui.mute.setAttribute("aria-pressed", muted ? "false" : "true");

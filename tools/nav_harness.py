@@ -241,6 +241,9 @@ STUBS = """
       // What is coming, and whether the trip's paperwork is in the way.
       nextPoint: text("next-point"),
       nextPointKind: nextPoint ? nextPoint.dataset.kind : "",
+      // WCAG 4.1.3: the status region is armed only while the app's own voice is
+      // off (ADR 0029), so a test has to be able to read the gate.
+      live: nav ? nav.getAttribute("aria-live") : null,
       rowsHidden: rows ? rows.hidden : null,
       titleHidden: title ? title.hidden : null,
       sheetHeight: (() => {

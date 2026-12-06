@@ -3,6 +3,9 @@
 **Status:** Accepted, implemented; not yet verified on a drive. Amends ADR 0006
 decision 6, which deliberately left "off-route tuning" out of the first phase.
 
+Closing condition: `docs/drive-test.md` — the grace period, the recalculation and the
+story the banner tells while it happens are assertions a browser cannot make.
+
 ## Context
 
 ADR 0006 shipped a **follower**: it tracked a GPS dot against a route and read out

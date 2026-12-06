@@ -515,29 +515,14 @@ function drawMarkers(map, instance, payload, onStopTap) {
 // insertion order the top one owns every tap — the lower one is not merely hard to
 // hit, it is unreachable. "The same pixel" is a property of the zoom, not of the
 // data, so this is recomputed when the view settles rather than baked at build time.
+// The arithmetic lives in map_math.stackPoints (pure, and node-tested for both
+// correctness and cost): a dense city feed must not cost a comparison per pair.
 function stackGroups(map, markers) {
-  const entries = markers.map((marker) => ({
-    marker,
-    point: map.project(marker.getLngLat()),
-  }));
-  const groups = [];
-  const seen = new Set();
-  for (const entry of entries) {
-    if (seen.has(entry)) continue;
-    const group = [entry];
-    seen.add(entry);
-    for (const other of entries) {
-      if (seen.has(other)) continue;
-      const dx = other.point.x - entry.point.x;
-      const dy = other.point.y - entry.point.y;
-      if (Math.hypot(dx, dy) <= STACK_PX) {
-        group.push(other);
-        seen.add(other);
-      }
-    }
-    groups.push(group);
-  }
-  return groups;
+  const placed = markers.map((marker) => {
+    const point = map.project(marker.getLngLat());
+    return { marker, x: point.x, y: point.y };
+  });
+  return stackPoints(placed, STACK_PX);
 }
 
 // The card a pile deserves: every incident in it. The driver aimed at a *place*,

@@ -6,12 +6,12 @@ Every number below was measured by `tools/ui_audit.py`, which is repeatable:
 
 ```bash
 streamlit run app.py                     # with a routing provider configured
-python tools/ui_audit.py                 # 88 checks; PNG + JSON per state in var/ui-audit/
+python tools/ui_audit.py                 # 112 checks; PNG + JSON per state in var/ui-audit/
 ```
 
-Eight states are audited: **plan**, **landscape plan**, **vehicle settings open**,
-**trip planned**, **a closure's card open**, **suggestions open**, **driving**, and
-**landscape driving**.
+Ten states are audited: **plan**, **landscape plan**, **head unit**, **tablet
+portrait**, **vehicle settings open**, **trip planned**, **a closure's card open**,
+**suggestions open**, **driving**, and **landscape driving**.
 
 ## What holds up
 
@@ -31,6 +31,10 @@ Eight states are audited: **plan**, **landscape plan**, **vehicle settings open*
   both the panel and the rail in all six states.
 - **The trip's numbers are live while driving**: 21 km into a 67 km trip the panel
   reads 46 km / 37 min, not the plan's 67 km / 54 min (asserted in `nav_check.py`).
+- **A cold load on this machine**: DOMContentLoaded 541 ms, `load` 4.7 s, island ready
+  (style loaded, first route drawn) 6.2 s — over the tunnel, from the self-hosted
+  extract. This is a *desktop* budget. A mid-range Android over the tunnel is the only
+  honest number for the product, and no amount of measuring here substitutes for it.
 
 ## Fixed during this review
 
@@ -59,22 +63,18 @@ Eight states are audited: **plan**, **landscape plan**, **vehicle settings open*
 | `Suggestions` was the loudest thing on the screen | Secondary button: translucent, hairline border, weight 600, no float shadow. Same 48 px target, same panel | The screenshots above, and the contrast check still passes |
 | ~10–11 px auxiliary type | **My own claim was wrong.** Measured: the smallest text of ours was the `km/h` unit at 0.65rem (10.4 px); the field labels were 16 px, because `--mm-font-small` was **referenced five times and never defined**, so those rules silently inherited. The token now exists at 13 px, and the unit is 12 px | The audit's contrast rows carry the computed size of every text node |
 | Landscape untested | Audited in both orientations, and the real defect was not the island: `shell.py` caps the page at **430 px for every screen**, so a 900×430 phone got a phone-width column with half its width empty. Relaxed for short viewports only (`max-height: 520px`), because "wide and short" is a rotated phone while "wide and tall" is a window | `ui_audit` measures 900×430 with the tall panel open, and asserts the guidance column never ends up under the panel |
+| Status messages were not programmatically determinable (WCAG 4.1.3) | **Decided, not patched** (ADR 0029): `aria-live="polite"` on the turn card and next-point pill **only while the app's own voice is muted**, `off` the moment guidance is unmuted, `aria-atomic` so the card reads as one sentence | `nav_check`: "a muted app announces through the live region" (`polite`) and "the live region stands down once the app can speak" (`off`) |
+| `refreshStacks` was O(n²) per view settle | Grouping moved to **`map_math.stackPoints`**: points bucketed into cells one radius wide, each compared against nine neighbouring cells — expected O(n), pure, and node-tested for correctness *and* for the 400-pile feed | 5 new node tests, including a 1 600-point city feed |
+| Two shapes nobody had measured | **Head unit (1280×480)** and **tablet portrait (768×1024)** are audit states now | 24 more checks, all passing as they stood — the canvas, targets, contrast and chrome all held |
 
 
 ## Still open
 
-1. **Nothing announces guidance to a screen reader.** No `aria-live`/`role="status"`
-   exists anywhere, so the turn banner, the next-point pill and the arrival card
-   change silently. A blind person cannot drive, so this is not about blind drivers —
-   the app already answers that with its own `speechSynthesis` channel. Three real
-   cases remain: a blind or low-vision **passenger** reading the panel (which needs
-   no live region — on-demand reading already works), a low-vision **driver** who
-   keeps the app's voice off because they use a screen reader instead, and **WCAG
-   2.2 AA 4.1.3 (Status Messages)**, which is the one AA criterion this app misses.
-   The naive fix is a regression: `aria-live="assertive"` on the banner plus the
-   app's own `speak()` would be two engines reading the same turn over one speaker.
-   Whichever channel wins, the other has to be gated — the mute state is already
-   mirrored to `aria-pressed`, so that is the gate.
+1. **The live region is decided but not heard.** ADR 0029 gates `aria-live` on the
+   app's own voice and two checks assert the attribute flips — but no automated check
+   can tell you whether VoiceOver on an iPhone reads the card sensibly, or whether the
+   pill interrupts it. One manual pass closes this; it is the only AA item left, and
+   it is blocked on a device, not on work.
 2. **The arrow points north when the phone reports no heading.** `coords.heading` is
    null while stationary and in several browsers, and an arrow that always points up
    is a claim about direction the app does not have. The convention most maps use
@@ -84,6 +84,14 @@ Eight states are audited: **plan**, **landscape plan**, **vehicle settings open*
    combined card lives on the dot a tap reaches; the hit layer still resolves to the
    individual incident it belongs to. Consistent enough for now, and only visible
    where two incidents share both a junction and a stretch.
+
+## Blocked on reality, not on code
+
+- **A real drive** (`docs/drive-test.md`): ADR 0007 has been "verified in a browser,
+  not on a drive" since it was written. The checklist says what to record and how to
+  read `__mmInstance` when something goes wrong.
+- **A phone performance budget**: the numbers above are this machine's. A mid-range
+  Android over the tunnel is the product's real budget.
 
 ## Deliberately not changed
 

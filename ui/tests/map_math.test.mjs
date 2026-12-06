@@ -30,6 +30,7 @@ import {
   routeSignature,
   segmentDistanceKm,
   spokenDistance,
+  stackPoints,
   thenLine,
   trackIndex,
   turnGlyph,
@@ -598,4 +599,88 @@ test("the arrival clock is the time of day the drive ends", () => {
   assert.equal(arrivalClock(1.5, new Date(2026, 3, 12, 23, 30)), "01:00");
   // A negative estimate cannot move the arrival into the past.
   assert.equal(arrivalClock(-2, start), "10:15");
+});
+
+test("incidents on one pixel become one pile, and far ones do not", () => {
+  // Two reports on the same junction: 3 px apart at this zoom, so one tap has to
+  // serve both (ADR 0028).
+  const pile = stackPoints([
+    { x: 100, y: 100 },
+    { x: 103, y: 102 },
+  ]);
+  assert.deepEqual(
+    pile.map((group) => group.length),
+    [2],
+  );
+
+  // Far enough apart to be separate targets.
+  const apart = stackPoints([
+    { x: 100, y: 100 },
+    { x: 200, y: 100 },
+  ]);
+  assert.deepEqual(
+    apart.map((group) => group.length),
+    [1, 1],
+  );
+});
+
+test("grouping is single-linkage, so a chain is one pile", () => {
+  // A-B and B-C are inside the radius while A-C is not. A thumb sees one cluster,
+  // and splitting it would need a distance the caller cannot know.
+  const groups = stackPoints(
+    [
+      { x: 0, y: 0 },
+      { x: 10, y: 0 },
+      { x: 20, y: 0 },
+    ],
+    16,
+  );
+  assert.deepEqual(
+    groups.map((group) => group.length),
+    [3],
+  );
+});
+
+test("a point with no position still gets a group of its own", () => {
+  // Nothing is dropped from the map because its projection failed.
+  const groups = stackPoints([
+    { x: 10, y: 10, id: "a" },
+    { x: Number.NaN, y: 5, id: "b" },
+  ]);
+  assert.equal(groups.length, 2);
+  assert.deepEqual(
+    groups.flat().map((entry) => entry.id),
+    ["a", "b"],
+  );
+});
+
+test("grouping carries the caller's own fields through untouched", () => {
+  const marker = { id: "marker-1" };
+  const [group] = stackPoints([
+    { x: 5, y: 5, marker },
+    { x: 6, y: 6, marker: { id: "marker-2" } },
+  ]);
+  assert.equal(group[0].marker, marker);
+  assert.equal(group[1].marker.id, "marker-2");
+});
+
+test("a dense feed groups in one pass, and keeps every incident", () => {
+  // 400 piles of four reports each — 8 px between reports in a pile, 60 px between
+  // piles. That is what a city feed at zoom 16 looks like. The grid is what keeps
+  // this linear: pairwise comparison would be 1.6 million distance checks per view
+  // settle, which is the cost this test exists to avoid reintroducing.
+  const points = [];
+  for (let pileX = 0; pileX < 20; pileX += 1) {
+    for (let pileY = 0; pileY < 20; pileY += 1) {
+      for (let dx = 0; dx < 2; dx += 1) {
+        for (let dy = 0; dy < 2; dy += 1) {
+          points.push({ x: pileX * 60 + dx * 8, y: pileY * 60 + dy * 8 });
+        }
+      }
+    }
+  }
+  const groups = stackPoints(points, 16);
+  assert.equal(groups.flat().length, points.length);
+  assert.equal(groups.length, 400);
+  assert.ok(groups.every((group) => group.length === 4));
 });

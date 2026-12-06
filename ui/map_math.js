@@ -544,5 +544,72 @@ export function incidentLineCollection(incidents) {
       },
     });
   });
+
   return { type: "FeatureCollection", features };
 }
+
+/**
+ * Group points that share a thumb's reach on screen.
+ *
+ * Two incidents on one junction project to the same pixel, and markers paint in
+ * insertion order, so whichever was added last owns every tap — the ones under it
+ * are unreachable, not merely hard to hit (ADR 0028). This is the grouping, kept
+ * here because it is pure arithmetic and because it has to stay cheap.
+ *
+ * Expected O(n): points are bucketed into cells one `radiusPx` wide, and each point
+ * only compares against the nine cells around it, so a dense city feed costs a
+ * fixed amount per incident instead of a comparison against every other one.
+ *
+ * Single-linkage on purpose: A-B-C where A is near B and B near C puts all three in
+ * one group even when A and C are further apart than the radius. That is what a
+ * pile looks like to a thumb, and splitting it would need a distance a caller
+ * cannot know.
+ *
+ * Points carry whatever the caller needs (a marker, an id); `x`/`y` are the only
+ * fields read, and everything is returned in the groups untouched. A point with no
+ * finite `x`/`y` gets a group of its own rather than being dropped.
+ */
+export function stackPoints(points, radiusPx = 16) {
+  const measured = Math.max(1, Number(radiusPx) || 16);
+  const radiusSq = measured * measured;
+  const buckets = new Map();
+  const groups = [];
+
+  for (const point of points || []) {
+    const x = Number(point.x);
+    const y = Number(point.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      groups.push([point]);
+      continue;
+    }
+    const cellX = Math.floor(x / measured);
+    const cellY = Math.floor(y / measured);
+    let group = null;
+    for (let dx = -1; dx <= 1 && !group; dx += 1) {
+      for (let dy = -1; dy <= 1 && !group; dy += 1) {
+        const bucket = buckets.get(`${cellX + dx},${cellY + dy}`);
+        if (!bucket) continue;
+        for (const other of bucket) {
+          const offX = x - other.x;
+          const offY = y - other.y;
+          if (offX * offX + offY * offY <= radiusSq) {
+            group = other.group;
+            break;
+          }
+        }
+      }
+    }
+    if (group) {
+      group.push(point);
+    } else {
+      group = [point];
+      groups.push(group);
+    }
+    const key = `${cellX},${cellY}`;
+    const bucket = buckets.get(key);
+    if (bucket) bucket.push({ x, y, group });
+    else buckets.set(key, [{ x, y, group }]);
+  }
+  return groups;
+}
+

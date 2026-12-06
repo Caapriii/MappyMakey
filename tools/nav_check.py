@@ -309,6 +309,14 @@ def drive(page, check):
         ["true", 0],
     )
     check("and the mute button waits for the drive", mute.is_hidden(), True)
+    # The live region is the channel while the app is silent: 4.1.3 asks that a
+    # status message be programmatically determinable, and the app's own speech is
+    # the other channel (ADR 0029).
+    check(
+        "a muted app announces through the live region",
+        page.evaluate("window.__nav()")["live"],
+        "polite",
+    )
 
     planning_height = page.evaluate("window.__nav()")["sheetHeight"]
 
@@ -330,6 +338,13 @@ def drive(page, check):
         "one tap turns guidance on",
         mute.evaluate("el => el.dataset.active"),
         "false",
+    )
+    # ...and with the app speaking, the live region stands down: two engines reading
+    # the same turn over one speaker is worse than either alone.
+    check(
+        "and the live region stands down once the app can speak",
+        page.evaluate("window.__nav()")["live"],
+        "off",
     )
     # Driving is not planning: the trip's totals and counts leave the panel, and
     # what is coming next goes on the map with the turn card instead.

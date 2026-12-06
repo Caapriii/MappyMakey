@@ -80,7 +80,8 @@ _MAP_HTML = """
              it. A wrapper rather than two absolute boxes, so a two-line
              instruction pushes the "then" pill down instead of under the card. -->
         <div class="mm-hud">
-            <section class="mm-nav" data-role="nav" data-tone="info" hidden>
+            <section class="mm-nav" data-role="nav" data-tone="info" hidden
+                     aria-live="polite" aria-atomic="true">
                 <div class="mm-nav__glyph" data-role="glyph" hidden></div>
                 <div class="mm-nav__text">
                     <div class="mm-nav__distance" data-role="distance" hidden></div>
