@@ -342,6 +342,26 @@ def test_haversine_matches_a_known_distance():
     assert 1250 < distance < 1360
 
 
+def test_an_incident_carries_a_word_to_name_it():
+    """The island announces the next thing on the road: "Closure in 3 km".
+
+    The category is the word. Without one the driver still gets a name, because an
+    unnameable marker on the card is worse than a generic one.
+    """
+    named = incident_features(
+        [{"lat": -26.0, "lon": 28.0, "category": "closure", "tier": TIER_EXACT}],
+        lambda incident: "#fff",
+        None,
+        TIER_EXACT,
+    )
+    assert named[0]["label"] == "closure"
+
+    unnamed = incident_features(
+        [{"lat": -26.0, "lon": 28.0}], lambda incident: "#fff", None, None
+    )
+    assert unnamed[0]["label"] == "Incident"
+
+
 def test_the_suggestion_answer_rides_on_the_payload():
     """The island's reply, in both shapes: the plan-only page and the trip view.
 

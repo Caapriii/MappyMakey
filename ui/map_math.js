@@ -10,6 +10,25 @@
  */
 
 /**
+ * The nearest marked thing still ahead on the line, or null.
+ *
+ * "Ahead" is strict: a stop the car has already passed is behind it, and naming it
+ * would be a wrong instruction rather than a stale one. `km` is how far along the
+ * route the driver is; each candidate carries the `km` it sits at.
+ *
+ * Ties go to the earlier point, which is the one that arrives first.
+ */
+export function nextPointAhead(points, km) {
+  let best = null;
+  for (const point of points || []) {
+    const ahead = Number(point.km) - Number(km);
+    if (!(ahead > 0)) continue;
+    if (!best || ahead < best.ahead) best = { ...point, ahead };
+  }
+  return best;
+}
+
+/**
  * A position as the text the planner reads back: "lat, lon".
  *
  * This is how the sheet sends "start from where I am" — the one shape a router

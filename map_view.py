@@ -57,6 +57,10 @@ _MAP_HTML = """
                     <div class="mm-nav__instruction" data-role="banner"></div>
                 </div>
             </section>
+            <!-- What is coming, next to where to go: a fuel stop or an incident
+                 ahead on this road. The trip's own totals stay in the panel and
+                 step out of the way while driving (ADR 0022). -->
+            <div class="mm-next" data-role="next-point" data-kind="stop" hidden></div>
             <div class="mm-then" data-role="then" hidden></div>
         </div>
 
@@ -117,9 +121,6 @@ _MAP_HTML = """
                     </label>
                 </div>
                 <p class="mm-plan__error" data-role="plan-error" hidden></p>
-                <button class="mm-plan__go" data-role="plan-go" type="submit">
-                    Plan route
-                </button>
                 <details class="mm-plan__more" data-role="plan-more">
                     <summary>
                         <!-- Fuel pump, inline like the turn glyphs: an icon font or
@@ -167,6 +168,11 @@ _MAP_HTML = """
                         <span>Avoid blocked roads (live)</span>
                     </label>
                 </details>
+                <!-- The one thing to press, last: the settings open above it, so
+                     the thumb ends where the action is (ADR 0022). -->
+                <button class="mm-plan__go" data-role="plan-go" type="submit">
+                    Plan route
+                </button>
             </form>
             <div class="mm-sheet__head" data-role="trip-head">
                 <div class="mm-sheet__stats">

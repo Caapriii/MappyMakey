@@ -148,15 +148,18 @@ Two details that are easy to get backwards, and were:
 
 One dark card at the top of the map (**ADR 0017**): the turn arrow, the distance at hero size
 (`800 m`), and the instruction under it (`Go straight onto Troye Street`). Below the card, a pill for
-the manoeuvre *after* that one, so a lane can be picked before the turn rather than after it. The
-right edge carries circular mute and recentre buttons; the bottom-left carries current speed when the
-fix reports one. Examples come from a real Pretoria→Cape Town plan, not a mock.
+the manoeuvre *after* that one, so a lane can be picked before the turn rather than after it, and
+under that the next thing on the road — `Fuel stop in 45 km`, `Closure in 3 km` — named and measured
+(**ADR 0022**). The right edge carries circular mute and recentre buttons; the bottom-left carries
+current speed when the fix reports one. Examples come from a real Pretoria→Cape Town plan, not a mock.
 
 Below the map, the panel leads with the answer — the ETA in green (`14 h 22 min`), then
 `1464 km · arrive 08:11`, then the pills: `Start navigation` in the accent colour before a drive,
 `Recalculate` and a red `End` during one. It is fixed rather than draggable (**ADR 0020**): sized to
 what it is showing, docked to the bottom, and it does not move, so the ETA and the buttons are always
-in the same place. The trip's totals and the incident rows scroll inside it.
+in the same place. The trip's totals and the incident rows scroll inside it while planning, and step
+out of the way once the drive starts (**ADR 0022**) — the next thing on the road is on the map, not
+in a list of counts.
 
 The start field fills itself from the phone (`Current location`) and asks for location permission as
 the panel opens; tapping it lets you type a place instead. Voice guidance starts muted. A
@@ -219,6 +222,7 @@ Decisions are recorded as ADRs, including the ones that *failed* verification.
 | [0019](docs/adr/0019-plan-latency.md) | A plan in three seconds: pooled connections, bounded fan-out, per-chunk corridor cache, and the route drawn before its fuel plan |
 | [0020](docs/adr/0020-fixed-panel-and-local-suggestions.md) | The trip panel is fixed, the start defaults to the phone's position, and guidance starts muted *(its suggestions decision is superseded by 0021)* |
 | [0021](docs/adr/0021-suggestions-are-feedback.md) | Suggestions are the user's feedback: one JSON file per idea in `var/suggestions/`, read with `tools/suggestions.py` — no account, no token in the browser |
+| [0022](docs/adr/0022-what-the-driver-needs.md) | The settings sit above the plan button, the panel's planning paperwork leaves while driving, and the next stop or incident is named under the turn card |
 
 ---
 

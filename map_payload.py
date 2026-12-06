@@ -189,6 +189,10 @@ def incident_features(incidents, color_of, html_of, exact_tier):
                 "solid": incident.get("tier") == exact_tier,
                 # 0 (unknown) to 4 (long queues): the client widens the line.
                 "magnitude": float(incident.get("magnitude") or 0.0),
+                # What to call it in one word when the island announces it as the
+                # next thing on the road ("Closure in 3 km"). The category, not the
+                # sentence: the card has no room for a sentence.
+                "label": str(incident.get("category") or "Incident"),
                 # GeoJSON order, and only when there is a stretch to draw.
                 "line": (
                     [lnglat(point) for point in line] if len(line) >= 2 else None

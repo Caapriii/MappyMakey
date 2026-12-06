@@ -50,12 +50,34 @@ def route():
     right rather than a convenient shape invented here.
     """
     points = [(LAT0 + STEP_DEG * index, LON) for index in range(POINTS + 1)]
+    # Two things to pass on the way: an incident at km ~33 and a fuel stop at km
+    # ~56. The next-point card should name the incident first, the stop after it,
+    # and never a point the car has already passed.
+    incident_at, stop_at = 150, 250
     return {
         "points": points,
         "start": points[0],
         "end": points[-1],
-        "stops": [],
-        "incidents": [],
+        "stops": [
+            {
+                "id": "stop-1",
+                "name": "Engen",
+                "lat": points[stop_at][0],
+                "lon": LON,
+                "km": round(stop_at * STEP_DEG * 111.195, 1),
+            }
+        ],
+        "incidents": [
+            {
+                "id": "incident-1",
+                "category": "closure",
+                "content": "Closed for repairs",
+                "lat": points[incident_at][0],
+                "lon": LON,
+                "tier": "exact",
+                "magnitude": 2,
+            }
+        ],
         "distance_km": POINTS * STEP_DEG * 111.195,
         "duration_h": 0.9,
         "economy": 12.0,
@@ -155,6 +177,9 @@ STUBS = """
     };
     const nav = pick("nav");
     const glyph = pick("glyph");
+    const nextPoint = pick("next-point");
+    const rows = pick("sheet-rows");
+    const title = pick("sheet-title");
     return {
       distance: text("distance"),
       instruction: text("banner"),
@@ -165,6 +190,15 @@ STUBS = """
       glyph: glyph && !glyph.hidden ? glyph.innerHTML : "",
       tone: nav ? nav.dataset.tone : "",
       hidden: nav ? nav.hidden : true,
+      // What is coming, and whether the trip's paperwork is in the way.
+      nextPoint: text("next-point"),
+      nextPointKind: nextPoint ? nextPoint.dataset.kind : "",
+      rowsHidden: rows ? rows.hidden : null,
+      titleHidden: title ? title.hidden : null,
+      sheetHeight: (() => {
+        const sheet = pick("sheet");
+        return sheet ? Math.round(sheet.getBoundingClientRect().height) : null;
+      })(),
     };
   };
 """

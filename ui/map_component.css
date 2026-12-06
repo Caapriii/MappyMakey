@@ -154,6 +154,35 @@
   overflow: hidden;
 }
 
+/* What is coming: a fuel stop or an incident ahead, as a pill under the card.
+   Colour carries the kind — road green for a stop, the alert tint for anything
+   that could slow the drive — because the words are the same shape either way. */
+.mm-next {
+  position: static;
+  max-width: 100%;
+  padding: 0.32rem 0.7rem;
+  border: 1px solid var(--mm-border-strong);
+  border-radius: var(--mm-radius-pill);
+  background: var(--mm-surface-solid);
+  color: var(--mm-text);
+  font-size: var(--mm-font-body);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: var(--mm-shadow);
+}
+
+.mm-next[data-kind="stop"] {
+  color: var(--mm-go);
+}
+
+.mm-next[data-kind="incident"] {
+  border-color: var(--mm-alert-border);
+  color: var(--mm-alert-text);
+}
+
 /* Icon rail: circular, out of thumb's way, above the sheet. */
 .mm-rail {
   position: absolute;

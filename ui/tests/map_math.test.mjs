@@ -24,6 +24,7 @@ import {
   haversineKm,
   incidentLineCollection,
   nearestIndex,
+  nextPointAhead,
   nextTurn,
   parseCoordinateText,
   routeSignature,
@@ -272,6 +273,35 @@ test("durations drop the hours when there are none", () => {
   assert.equal(formatDuration(0.5), "30 min");
   assert.equal(formatDuration(1.5), "1 h 30 min");
   assert.equal(formatDuration(2), "2 h");
+});
+
+test("the next thing ahead is the nearest one still in front", () => {
+  const points = [
+    { km: 55.6, label: "Fuel stop", kind: "stop" },
+    { km: 33.4, label: "Closure", kind: "incident" },
+    { km: 90, label: "Crash", kind: "incident" },
+  ];
+
+  const next = nextPointAhead(points, 10);
+  assert.equal(next.label, "Closure");
+  assert.equal(next.kind, "incident");
+  assert.ok(Math.abs(next.ahead - 23.4) < 1e-9);
+});
+
+test("a point the car has passed is behind it, not ahead", () => {
+  const points = [
+    { km: 12, label: "Closure", kind: "incident" },
+    { km: 40, label: "Fuel stop", kind: "stop" },
+  ];
+
+  // At exactly km 12 the closure has been reached, so the stop is what is next —
+  // naming the thing under the wheels as "3 m ahead" would be wrong.
+  assert.equal(nextPointAhead(points, 12).label, "Fuel stop");
+  // Nothing ahead at all: the card says nothing rather than "0 m".
+  assert.equal(nextPointAhead(points, 40), null);
+  assert.equal(nextPointAhead(points, 500), null);
+  assert.equal(nextPointAhead([], 5), null);
+  assert.equal(nextPointAhead(null, 5), null);
 });
 
 test("a position becomes text the planner can read, and back again", () => {

@@ -127,6 +127,9 @@ function redraw(instance, ui, payload, setTriggerValue) {
     instance.totalKm = instance.cum.length
       ? instance.cum[instance.cum.length - 1]
       : 0;
+    // Where the fuel stops and incidents sit along this line, measured once: the
+    // next-point card reads it on every fix.
+    instance.routePoints = collectRoutePoints(instance, payload);
     instance.recalcPending = false;
     instance.offRoute = false;
     instance.offRouteSince = null;
@@ -146,6 +149,7 @@ function redraw(instance, ui, payload, setTriggerValue) {
       trackPosition(instance, instance.position);
       updateArrival(instance, ui);
       updateBanner(instance, ui);
+      updateNextPoint(instance, ui);
     }
   }
 
@@ -173,6 +177,7 @@ export default function (component) {
     distance: root.querySelector('[data-role="distance"]'),
     glyph: root.querySelector('[data-role="glyph"]'),
     then: root.querySelector('[data-role="then"]'),
+    nextPoint: root.querySelector('[data-role="next-point"]'),
     eta: root.querySelector('[data-role="eta"]'),
     etaSub: root.querySelector('[data-role="eta-sub"]'),
     speed: root.querySelector('[data-role="speed"]'),
@@ -225,6 +230,10 @@ export default function (component) {
       coordinates: [],
       steps: [],
       cum: [],
+      // Every marked thing on this route — fuel stops and incidents — measured
+      // along it once per route (collectRoutePoints in map_nav.js).
+      routePoints: [],
+      nextPointKey: null,
       totalKm: 0,
       totals: {},
       navigating: false,

@@ -173,6 +173,76 @@ function setThen(ui, text) {
   ui.then.hidden = !text;
 }
 
+// One word for a category: "closure" reads as a label, "Closure" reads as the
+// start of a sentence — which is what the card is.
+function startCase(text) {
+  const label = String(text || "").trim();
+  return label ? label.charAt(0).toUpperCase() + label.slice(1) : "";
+}
+
+// Everything marked on the road, as one list of { km, label, kind }.
+//
+// Stops arrive from Python already measured (`km` is where the fuel planner put
+// them). Incidents arrive as positions, so they are measured against the line once
+// per route here — not once per fix, which would cost a full scan sixty times a
+// minute for an answer that cannot change within a route.
+function collectRoutePoints(instance, payload) {
+  const points = [];
+  for (const stop of payload.stops || []) {
+    points.push({
+      km: Number(stop.km) || 0,
+      label: "Fuel stop",
+      kind: "stop",
+    });
+  }
+  const coordinates = instance.coordinates || [];
+  const cum = instance.cum || [];
+  if (!coordinates.length) return points;
+  for (const incident of payload.incidents || []) {
+    if (incident.lat == null || incident.lon == null) continue;
+    const index = nearestIndex(coordinates, {
+      lat: incident.lat,
+      lon: incident.lon,
+    });
+    if (!(index >= 0) || index >= cum.length) continue;
+    points.push({
+      km: cum[index],
+      label: startCase(incident.label || "Incident"),
+      kind: "incident",
+    });
+  }
+  return points;
+}
+
+// What is *coming*, as opposed to what to do next: "Fuel stop in 45 km", "Closure
+// in 3 km". The turn card answers "where do I go"; this answers "what is ahead",
+// and it is the only trip detail the driver needs once the drive has started —
+// which is why the sheet's own rows step out of the way (drawSheet).
+function updateNextPoint(instance, ui) {
+  if (!ui.nextPoint) return;
+
+  const idle = !instance.navigating || !(instance.cum || []).length;
+  const km = idle ? 0 : instance.cum[instance.index == null ? 0 : instance.index] || 0;
+  const next = idle ? null : nextPointAhead(instance.routePoints, km);
+
+  if (!next) {
+    if (instance.nextPointKey !== null) {
+      instance.nextPointKey = null;
+      ui.nextPoint.hidden = true;
+      ui.nextPoint.textContent = "";
+    }
+    return;
+  }
+
+  // Rounded so the card is redrawn when the number changes, not on every fix.
+  const key = `${next.kind}:${next.label}:${Math.round(next.ahead)}`;
+  if (key === instance.nextPointKey) return;
+  instance.nextPointKey = key;
+  ui.nextPoint.textContent = `${next.label} in ${formatDistance(next.ahead)}`;
+  ui.nextPoint.dataset.kind = next.kind;
+  ui.nextPoint.hidden = false;
+}
+
 function offRouteCountdown(instance) {
   const waited = Date.now() - (instance.offRouteSince || Date.now());
   return Math.max(0, Math.ceil((OFF_ROUTE_GRACE_MS - waited) / 1000));
@@ -486,11 +556,13 @@ function onFix(instance, ui, fix) {
   updateSpeed(instance, ui, fix);
   if (updateArrival(instance, ui)) {
     updateStats(instance, ui);
+    updateNextPoint(instance, ui);
     return;
   }
   updateOffRoute(instance, ui, position);
   updateBanner(instance, ui);
   updateStats(instance, ui);
+  updateNextPoint(instance, ui);
 }
 
 // Current speed, straight off the fix. Nothing else in the app knows it, and a
@@ -562,6 +634,11 @@ function startNavigation(instance, ui) {
   keepAwake(instance);
   // The top of the screen is the next turn's now, not the suggestion box's.
   drawFeedback(instance, ui);
+  // And the next thing on the road, before the first fix arrives.
+  updateNextPoint(instance, ui);
+  // The sheet keeps the ETA and the pills while driving; its detail rows are
+  // planning paperwork and step out of the way (drawSheet owns that rule).
+  drawSheet(instance, ui, instance.payload || {});
 
   instance.watchId = navigator.geolocation.watchPosition(
     (fix) => onFix(instance, ui, fix),
@@ -643,6 +720,11 @@ function stopNavigation(instance, ui) {
   updateStats(instance, ui);
   // Planning again, so the suggestion box gets its corner back.
   drawFeedback(instance, ui);
+  // Nothing is coming any more: the next-point pill goes with the card.
+  updateNextPoint(instance, ui);
+  // The trip's own rows come back, because the driver is planning again rather
+  // than driving (drawSheet owns that rule).
+  drawSheet(instance, ui, instance.payload || {});
   if ("speechSynthesis" in window) window.speechSynthesis.cancel();
 }
 

@@ -139,11 +139,27 @@ def drive(page, check):
         "false",
     )
 
+    planning_height = page.evaluate("window.__nav()")["sheetHeight"]
+
     page.click('[data-role="start"]')
     page.wait_for_timeout(300)
     check(
         "navigation asks for a wake lock",
         page.evaluate("window.__wakeRequests >= 1"),
+        True,
+    )
+    # Driving is not planning: the trip's totals and counts leave the panel, and
+    # what is coming next goes on the map with the turn card instead.
+    nav = page.evaluate("window.__nav()")
+    check(
+        "the trip's paperwork leaves the panel",
+        [nav["rowsHidden"], nav["titleHidden"]],
+        [True, True],
+    )
+    # And the panel is genuinely shorter, not just emptier: the map gets the room.
+    check(
+        "and the panel gives the map its room back",
+        nav["sheetHeight"] < planning_height,
         True,
     )
 
@@ -173,6 +189,10 @@ def drive(page, check):
         True,
     )
     check("current speed comes from the fix", nav["speed"], "90")
+    # The next thing on the road, named with how far it is: an incident at km 33
+    # comes before the fuel stop at km 56.
+    check("the card names the next thing on the road", nav["nextPoint"], "Closure in 33 km")
+    check("and says what kind it is", nav["nextPointKind"], "incident")
     check(
         "the long prompt carries its distance",
         page.evaluate("window.__spoken[window.__spoken.length - 1]"),
@@ -218,6 +238,10 @@ def drive(page, check):
         nav["then"],
         "Then 22 km to your destination",
     )
+    # Past the incident now, so the card moves on to the fuel stop — and never
+    # names a point the car has already passed.
+    check("and the next stop on the road is named", nav["nextPoint"], "Fuel stop in 22 km")
+    check("as a place to stop", nav["nextPointKind"], "stop")
 
     # --- arrival -----------------------------------------------------------
     page.evaluate(f"window.__fix({lat_of(300)}, {LON}, 0)")
@@ -227,6 +251,8 @@ def drive(page, check):
     check("the distance is cleared for it", nav["distance"], "")
     check("arrival has its own tone", nav["tone"], "done")
     check("the ETA says arrived", nav["eta"], "Arrived")
+    # Nothing is ahead: the pill goes rather than saying "0 m".
+    check("and nothing is coming any more", nav["nextPoint"], "")
     check(
         "arrival is spoken",
         page.evaluate("window.__spoken[window.__spoken.length - 1]"),
@@ -239,6 +265,8 @@ def drive(page, check):
     nav = page.evaluate("window.__nav()")
     check("stopping clears the card", nav["hidden"], True)
     check("and puts the plan's ETA back", nav["eta"], "54 min")
+    # Planning again, so the trip's paperwork comes back with the map.
+    check("and the paperwork comes back", nav["rowsHidden"], False)
 
     page.click('[data-role="start"]')  # and start again
     page.wait_for_timeout(300)
@@ -302,6 +330,18 @@ def drive_plan_form(page, check):
     edit.dispatch_event("click")
     page.wait_for_timeout(250)
     check("editing reveals the plan form", start.is_hidden(), False)
+    # The settings sit above the action: opening them pushes the button down, and
+    # the thumb ends where the one thing to press is.
+    stack = page.evaluate(
+        """() => {
+          const go = window.__q('[data-role="plan-go"]');
+          const more = window.__q('[data-role="plan-more"]');
+          if (!go || !more) return null;
+          const FOLLOWING = 4;  // Node.DOCUMENT_POSITION_FOLLOWING
+          return Boolean(more.compareDocumentPosition(go) & FOLLOWING);
+        }"""
+    )
+    check("the fuel settings come before the plan button", stack, True)
     # The trip starts where the phone is: the field says so in words, and what it
     # sends is the position behind those words.
     check("the start defaults to where you are", start.input_value(), "Current location")

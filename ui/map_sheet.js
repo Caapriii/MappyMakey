@@ -88,8 +88,13 @@ function drawSheet(instance, ui, payload) {
 
   ui.sheet.dataset.mode = instance.sheetMode;
   if (ui.planPane) ui.planPane.hidden = instance.sheetMode !== "plan";
+  // While driving, the trip's paperwork leaves the panel. The driver needs the ETA
+  // and the pills; what is coming next is on the map (the HUD's next-point pill),
+  // and a list of totals and incident counts is a planning artefact.
+  const paperwork = instance.sheetMode === "trip" && !instance.navigating;
   if (ui.tripHead) ui.tripHead.hidden = instance.sheetMode !== "trip";
-  if (ui.sheetRows) ui.sheetRows.hidden = instance.sheetMode !== "trip";
+  if (ui.sheetTitle) ui.sheetTitle.hidden = !paperwork;
+  if (ui.sheetRows) ui.sheetRows.hidden = !paperwork;
   if (ui.edit) ui.edit.hidden = !sheet;
 
   if (sheet) {
