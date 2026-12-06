@@ -19,7 +19,7 @@ ISLAND_JS = (
     "map_math.js",
     "map_layers.js",
     "map_sheet.js",
-    "map_suggest.js",
+    "map_feedback.js",
     "map_nav.js",
     "map_component.js",
 )
@@ -66,17 +66,28 @@ _MAP_HTML = """
             <button type="button" data-role="recenter" aria-label="Recentre on me"></button>
         </div>
 
-        <!-- Suggestions: the trips this device has planned, offered back. Top
-             left, and hidden while driving — the guidance column owns the top of
-             the screen then, and a driver does not need destination ideas. -->
+        <!-- Suggestions: the way out of the app. Top left, and hidden while
+             driving — the guidance column owns the top of the screen then, and
+             nobody should be invited to type at a hundred. Where it goes is a
+             delivery decision (ADR 0021): one file per idea, in an inbox on the
+             machine serving the app. -->
         <div class="mm-suggest">
             <button type="button" class="mm-suggest__button" data-role="suggest"
                     aria-expanded="false" aria-controls="mm-suggestions">Suggestions</button>
-            <div class="mm-suggest__panel" id="mm-suggestions"
-                 data-role="suggestions" hidden>
-                <p class="mm-suggest__title">Trips you planned</p>
-                <div class="mm-suggest__rows" data-role="suggest-rows"></div>
-            </div>
+            <form class="mm-suggest__panel" id="mm-suggestions"
+                  data-role="suggestions" hidden>
+                <p class="mm-suggest__title">Suggest an improvement</p>
+                <textarea class="mm-suggest__text" data-role="suggestion-text"
+                          rows="3" maxlength="2000" enterkeyhint="done"
+                          aria-label="Your suggestion"
+                          placeholder="What would make this better?"></textarea>
+                <div class="mm-suggest__row">
+                    <button type="button" class="mm-suggest__send"
+                            data-role="suggestion-send">Send</button>
+                </div>
+                <p class="mm-suggest__note" data-role="suggestion-note"
+                   data-tone="info" hidden></p>
+            </form>
         </div>
 
         <div class="mm-speed" data-role="speed" hidden>

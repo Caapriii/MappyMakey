@@ -15,6 +15,7 @@ import streamlit as st
 
 import plan_inputs
 import sheet_model
+import suggestions
 from incident_view import incident_color, incident_popup_html
 from incident_text import TIER_EXACT
 from map_payload import build_payload
@@ -78,6 +79,9 @@ def build_map_payload(
         radius_center=stop,
         sheet=sheet_model.trip_sheet(route),
         plan=plan_inputs.plan_payload(inputs, error=plan_error),
+        # The answer to the last suggestion, if there is one: the island shows it
+        # and then forgets it, because `seq` is what it matches on.
+        suggestion=st.session_state.get(suggestions.RESULT_KEY),
         frame_px=frame_px,
     )
 
@@ -159,6 +163,55 @@ def _handle_plan_request(map_result):
     return True
 
 
+def _handle_suggestion_request(map_result, has_route):
+    """The Suggestions button: one idea from the driver, into the inbox.
+
+    Discrete in the same way as the other triggers — ``id:seq`` is unique per
+    press, so a value left over from the previous rerun cannot file the same idea
+    twice. The reply (or the reason it was refused) is parked for the payload,
+    which is how the island gets to say "thank you" without a second round trip.
+
+    Returns True when a request was consumed (the caller reruns).
+    """
+    request = getattr(map_result, "suggest", None)
+    if isinstance(request, dict):
+        request_key = f"{request.get('id')}:{request.get('seq')}"
+        if request_key != st.session_state.get(suggestions.LAST_REQUEST_KEY):
+            st.session_state[suggestions.LAST_REQUEST_KEY] = request_key
+            st.session_state[suggestions.REQUEST_KEY] = request
+
+    pending = st.session_state.pop(suggestions.REQUEST_KEY, None)
+    if not pending:
+        return False
+
+    seq = pending.get("seq")
+    try:
+        record = suggestions.record(
+            pending.get("text"),
+            seq=seq,
+            # The one fact that helps triage, and nothing about the trip.
+            context={"has_route": bool(has_route)},
+        )
+    except suggestions.SuggestionRejected as error:
+        st.session_state[suggestions.RESULT_KEY] = {"seq": seq, "error": str(error)}
+        return True
+    except OSError:
+        # A read-only deployment or a full disk: the driver's words are not lost
+        # in silence, and the island keeps the text in the box to try again.
+        st.session_state[suggestions.RESULT_KEY] = {
+            "seq": seq,
+            "error": "Could not save that just now. Try again in a moment.",
+        }
+        return True
+
+    st.session_state[suggestions.RESULT_KEY] = {
+        "seq": seq,
+        "id": record["id"],
+        "ack": "Thank you — the developer reads every one of these.",
+    }
+    return True
+
+
 st.set_page_config(
     page_title="MappyMakey",
     layout="centered",
@@ -194,6 +247,11 @@ map_result = render_map(
 # Triggers are read *after* the render, because that is when the browser hands
 # them over. A plan request changes the route, so it reruns into a laid-out page.
 if _handle_plan_request(map_result):
+    st.rerun()
+
+# A suggestion is not about the route at all: it is a note to the developer, and
+# it is answered by the next render (ADR 0021).
+if _handle_suggestion_request(map_result, bool(route)):
     st.rerun()
 
 # The route is on screen before its fuel plan is: the second half runs here,

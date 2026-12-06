@@ -105,7 +105,8 @@ function redraw(instance, ui, payload, setTriggerValue) {
   drawRoute(map, payload);
   drawIncidentLines(map, instance, payload);
   drawSheet(instance, ui, payload);
-  drawSuggest(instance, ui);
+  drawFeedback(instance, ui);
+  applySuggestion(instance, ui, payload.suggestion);
   drawMarkers(map, instance, payload, (stationId) => {
     setTriggerValue("stop_click", stationId);
   });
@@ -182,7 +183,9 @@ export default function (component) {
     mute: root.querySelector('[data-role="mute"]'),
     suggest: root.querySelector('[data-role="suggest"]'),
     suggestions: root.querySelector('[data-role="suggestions"]'),
-    suggestRows: root.querySelector('[data-role="suggest-rows"]'),
+    suggestionText: root.querySelector('[data-role="suggestion-text"]'),
+    suggestionSend: root.querySelector('[data-role="suggestion-send"]'),
+    suggestionNote: root.querySelector('[data-role="suggestion-note"]'),
     sheet: root.querySelector('[data-role="sheet"]'),
     sheetTitle: root.querySelector('[data-role="sheet-title"]'),
     sheetRows: root.querySelector('[data-role="sheet-rows"]'),
@@ -267,6 +270,14 @@ export default function (component) {
       // request sends its coordinates; typing in the field clears it.
       startFix: null,
       geoAsked: false,
+      // The Suggestions panel: one id per island so the page can tell two
+      // submissions apart, and a `seq` so this panel can match an answer to the
+      // suggestion it actually sent.
+      suggestionId: Math.random().toString(36).slice(2, 9),
+      suggestionSeq: 0,
+      suggestionPending: false,
+      suggestionTimer: null,
+      suggestionAnswered: 0,
       // Trip inputs are the browser's until they are sent: `planDirty` stops a
       // rerun from overwriting a half-typed destination.
       planDirty: false,

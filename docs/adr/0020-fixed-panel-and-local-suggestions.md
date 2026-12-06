@@ -1,6 +1,8 @@
 # ADR 0020 — A fixed panel, a start where you are, and suggestions that never leave the phone
 
-**Status:** Accepted, implemented, verified in a browser (60 checks) and in the running app.
+**Status:** Accepted for the fixed panel, the start field and the muted default, and
+implemented. Its fourth decision — suggestions as a list of this device's trips — read
+the word wrong and is **superseded by [ADR 0021](0021-suggestions-are-feedback.md)**.
 
 ## Context
 

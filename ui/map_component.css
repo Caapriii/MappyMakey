@@ -217,10 +217,11 @@
 }
 
 .mm-suggest__panel {
-  max-width: 15rem;
-  max-height: 40vh;
+  width: 17rem;
+  max-width: calc(100vw - 2 * var(--mm-gutter) - 2 * var(--mm-safe-left));
+  max-height: 60vh;
   overflow-y: auto;
-  padding: 0.5rem;
+  padding: 0.6rem;
   border: 1px solid var(--mm-border);
   border-radius: var(--mm-radius-card);
   background: var(--mm-surface);
@@ -239,39 +240,66 @@
   text-transform: uppercase;
 }
 
-.mm-suggest__trip {
-  display: block;
+.mm-suggest__text {
   width: 100%;
-  padding: 0.55rem 0.5rem;
-  border: 0;
+  box-sizing: border-box;
+  min-height: 4.5rem;
+  padding: 0.5rem;
+  border: 1px solid var(--mm-border);
   border-radius: var(--mm-radius);
-  background: transparent;
+  background: rgba(255, 255, 255, 0.04);
   color: var(--mm-text);
+  /* 16px is the floor: iOS zooms the page for anything smaller. */
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 1.35;
+  resize: vertical;
+}
+
+.mm-suggest__text:focus {
+  outline: none;
+  border-color: var(--mm-accent);
+}
+
+.mm-suggest__row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 0.45rem;
+}
+
+.mm-suggest__send {
+  min-height: 36px;
+  padding: 0 1.1rem;
+  border: 0;
+  border-radius: var(--mm-radius-pill);
+  background: var(--mm-accent);
+  color: var(--mm-on-accent);
   font-family: inherit;
   font-size: var(--mm-font-body);
-  font-weight: 600;
-  text-align: left;
+  font-weight: 700;
   cursor: pointer;
 }
 
-.mm-suggest__trip span {
+.mm-suggest__send[data-busy="true"] {
+  background: var(--mm-neutral);
   color: var(--mm-text-dim);
-  font-size: var(--mm-font-small);
-  font-weight: 600;
+  cursor: progress;
 }
 
-.mm-suggest__trip:hover,
-.mm-suggest__trip:focus-visible {
-  background: rgba(255, 255, 255, 0.06);
-  outline: none;
-}
-
-.mm-suggest__empty {
-  margin: 0;
-  padding: 0.2rem 0.5rem 0.4rem;
-  color: var(--mm-text-muted);
+/* The acknowledgement, or the reason it was refused. Colour, not an icon: it is
+   one line under the box the driver is already looking at. */
+.mm-suggest__note {
+  margin: 0.4rem 0 0;
   font-size: var(--mm-font-small);
   line-height: 1.35;
+}
+
+.mm-suggest__note[data-tone="error"] {
+  color: var(--mm-alert-text);
+}
+
+.mm-suggest__note[data-tone="done"] {
+  color: var(--mm-go);
 }
 
 /* Current speed, where the driver can glance at it without leaving the map. */

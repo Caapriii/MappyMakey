@@ -160,8 +160,9 @@ in the same place. The trip's totals and the incident rows scroll inside it.
 
 The start field fills itself from the phone (`Current location`) and asks for location permission as
 the panel opens; tapping it lets you type a place instead. Voice guidance starts muted. A
-`Suggestions` button, top left while you are planning, offers the trips this device has already
-planned — kept on the phone, never sent anywhere.
+`Suggestions` button, top left while you are planning, is how a user tells me what to fix: type it,
+press Send, and it lands as a file in `var/suggestions/` on this machine — no account, no third
+party, nothing about the trip attached (**ADR 0021**). `python tools/suggestions.py` reads it.
 
 ### Verifying the follow loop without a car
 
@@ -216,7 +217,8 @@ Decisions are recorded as ADRs, including the ones that *failed* verification.
 | [0017](docs/adr/0017-guidance-hud-and-plan-bar.md) | The guidance HUD (hero distance, glyph, "then" line, ETA-led sheet) and a plan bar whose fields are one tap away |
 | [0018](docs/adr/0018-vendored-browser-dependencies.md) | The island runs only code we ship: MapLibre/pmtiles/basemaps vendored into `static/vendor/`, pinned and checksummed, no CDN |
 | [0019](docs/adr/0019-plan-latency.md) | A plan in three seconds: pooled connections, bounded fan-out, per-chunk corridor cache, and the route drawn before its fuel plan |
-| [0020](docs/adr/0020-fixed-panel-and-local-suggestions.md) | The trip panel is fixed, the start defaults to the phone's position, guidance starts muted, and suggestions are the device's own trip log |
+| [0020](docs/adr/0020-fixed-panel-and-local-suggestions.md) | The trip panel is fixed, the start defaults to the phone's position, and guidance starts muted *(its suggestions decision is superseded by 0021)* |
+| [0021](docs/adr/0021-suggestions-are-feedback.md) | Suggestions are the user's feedback: one JSON file per idea in `var/suggestions/`, read with `tools/suggestions.py` — no account, no token in the browser |
 
 ---
 
@@ -253,6 +255,7 @@ a second. The tool reports each phase so the next optimisation has a number to b
 | `test_incidents.py` | feed parsing, exact-vs-approximate tiering, corridor placement, detour budget |
 | `test_alternatives.py` | radius search, detour cost, station replacement, recalculation |
 | `test_geo.py` | a "lat, lon" string is a position and everything else is a place name |
+| `test_suggestions.py` | the suggestion inbox: what is stored, what is refused, and the filename never comes from the text |
 | `test_app.py` | the Streamlit flow end to end via `AppTest`, including component triggers |
 | `test_app_contract.py` | the page's contract: widget keys, session defaults, replan isolation |
 | `test_map_payload.py` | coordinate order, radius polygon, bounds, manoeuvre table |
@@ -326,6 +329,7 @@ shell.py           page CSS, session defaults, and "the route changed" bookkeepi
 plan_inputs.py     the trip's inputs as a validated value: ranges, unit conversion,
                    session keys (no widgets — the sheet owns them now)
 sheet_model.py     what the trip says, as data: title, actions and rows for the island sheet
+suggestions.py     the user's Suggestions box: what is accepted, and the inbox it lands in
 stop_view.py       the selected stop: alternatives fetch, picker, reroute
 station_view.py    station popup markup + the nearby-stations component
 incident_view.py   incident marker colour and popup markup
@@ -336,7 +340,7 @@ map_view.py        mounts the MapLibre island
 ui/                the island, composed in this order by map_view.ISLAND_JS:
                    map_math.js (pure, node-tested), map_layers.js (style, sources,
                    layers, markers), map_sheet.js (the fixed panel, the plan form,
-                   the start field), map_suggest.js (the device's own trip log),
+                   the start field), map_feedback.js (the Suggestions box),
                    map_nav.js (the follow loop), map_component.js (the mount)
 static/vendor/     the island's libraries, committed and pinned (ADR 0018); regenerate with
                    tools/vendor_ui.py, verified by `--check` in CI
@@ -353,7 +357,8 @@ core/              provider boundary + usage accounting + the pooled transport
                    (http.py) and the bounded fan-out (parallel.py)
 tools/             live-API spikes, the dev PMTiles server, the follow-loop harness
                    (nav_harness.py) + its browser assertions (nav_check.py), the visible dev
-                   browser (dev_browser.sh), vendoring (vendor_ui.py), node (node.sh), and
+                   browser (dev_browser.sh), vendoring (vendor_ui.py), node (node.sh),
+                   the suggestion inbox reader (suggestions.py), and
                    the plan's phase timer (plan_timing.py)
 tests/             372 tests + 48 JS (node)
 docs/adr/          decision records, including failed verifications

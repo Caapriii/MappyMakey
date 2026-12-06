@@ -341,3 +341,20 @@ def test_haversine_matches_a_known_distance():
     distance = haversine_km((-25.7479, 28.2293), (-33.9249, 18.4241))
     assert 1250 < distance < 1360
 
+
+def test_the_suggestion_answer_rides_on_the_payload():
+    """The island's reply, in both shapes: the plan-only page and the trip view.
+
+    Without a route the payload is a different dict, and a suggestion is most
+    likely on exactly that screen — a first-time user with a complaint.
+    """
+    assert build_payload(None).get("suggestion") is None
+    assert build_payload(None, suggestion={"seq": 1, "ack": "thanks"})["suggestion"] == {
+        "seq": 1,
+        "ack": "thanks",
+    }
+    assert build_payload(ROUTE, suggestion={"seq": 2, "error": "no"})["suggestion"] == {
+        "seq": 2,
+        "error": "no",
+    }
+

@@ -361,7 +361,7 @@ def drive_plan_form(page, check):
         )
 
     drive_economy_unit(page, check)
-    drive_suggestions(page, check)
+    drive_feedback(page, check)
 
 
 def drive_economy_unit(page, check):
@@ -421,35 +421,70 @@ def drive_economy_unit(page, check):
     check("the trigger carries the unit", [last.get("unit"), last.get("economy")], ["L/100km", 12.5])
 
 
-def drive_suggestions(page, check):
-    """The Suggestions button: this device's own trip log, offered back.
+def drive_feedback(page, check):
+    """The Suggestions button: a user's idea, on its way to a file on this machine.
 
-    Where the list comes from is the point — localStorage, so it works in a car
-    park with no signal and nothing about a trip leaves the phone.
+    The delivery is the thing under test: one `suggest` trigger carrying the words
+    and nothing else, sent once — and an empty box refused in the browser, because
+    a round trip to say "you typed nothing" is a wasted one.
     """
     suggest = page.locator('[data-role="suggest"]')
     panel = page.locator('[data-role="suggestions"]')
-    start = page.locator('[data-role="plan-start"]')
-    to = page.locator('[data-role="plan-to"]')
+    text = page.locator('[data-role="suggestion-text"]')
+    send = page.locator('[data-role="suggestion-send"]')
+    note = page.locator('[data-role="suggestion-note"]')
 
     check("the button says what it is", suggest.inner_text(), "Suggestions")
 
     suggest.dispatch_event("click")
     page.wait_for_timeout(250)
-    check("tapping it opens the list", panel.is_hidden(), False)
+    check("tapping it opens the box", panel.is_hidden(), False)
     check(
-        "the trip just planned is offered back",
-        "Cape Town" in panel.inner_text(),
-        True,
+        "and the box invites an idea",
+        text.get_attribute("placeholder"),
+        "What would make this better?",
     )
 
-    page.locator('[data-role="suggestions"] [data-trip]').first.dispatch_event("click")
-    page.wait_for_timeout(250)
-    # One tap refills the form — and stops there. The driver still presses Plan.
-    check("one tap refills the form", to.input_value(), "Cape Town")
-    check("with the start it was planned from", start.input_value(), "Current location")
-    check("and the form is open to show it", start.is_hidden(), False)
-    check("and it fills rather than sends", panel.is_hidden(), True)
+    # An empty suggestion is refused here, with no round trip.
+    before = page.evaluate("window.__triggers.length")
+    send.dispatch_event("click")
+    page.wait_for_timeout(200)
+    check(
+        "an empty suggestion is refused without a round trip",
+        page.evaluate("window.__triggers.length"),
+        before,
+    )
+    check(
+        "and the box says what is missing",
+        note.inner_text(),
+        "Write a suggestion first.",
+    )
+
+    # A real one: exactly one trigger, carrying what was written.
+    text.fill("Let me pin a stop I always use.   ")
+    send.dispatch_event("click")
+    page.wait_for_timeout(300)
+    sent = [
+        item
+        for item in page.evaluate("window.__triggers")
+        if item["name"] == "suggest"
+    ]
+    check("sending files exactly one suggestion", len(sent), 1)
+    if sent:
+        value = sent[0]["value"]
+        # Trimmed at the browser, so the inbox does not collect stray spaces.
+        check(
+            "and it carries what was written",
+            value["text"],
+            "Let me pin a stop I always use.",
+        )
+        check("the trigger is discrete", bool(value.get("id")) and value.get("seq"), True)
+        # Privacy, asserted rather than promised: the words, and no trip with them.
+        check(
+            "and nothing about the trip goes with it",
+            sorted(value.keys()),
+            ["id", "seq", "text"],
+        )
 
 
 if __name__ == "__main__":

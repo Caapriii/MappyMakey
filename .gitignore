@@ -11,6 +11,8 @@ var/
 # Disposable, in order of size: helium-dev (the dev browser's profile, ~95 MB),
 # vendor-cache (npm tarballs for tools/vendor_ui.py, ~7 MB), nav-harness (built by
 # tools/nav_check.py, ~2 MB). Keep: tiles (the basemap extract) and tooling (node).
+# NOT disposable: var/suggestions/ — what users typed into the Suggestions box in
+# the app. It is the only thing under var/ that cannot be regenerated (ADR 0021).
 # Scratch API dumps (raw provider responses; reproducible, sometimes megabytes).
 # They belong in var/, but one at the root is how this rule came about.
 Payload.txt

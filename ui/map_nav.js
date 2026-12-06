@@ -560,8 +560,8 @@ function startNavigation(instance, ui) {
   setNav(ui, { instruction: "Waiting for GPS…" });
   setThen(ui, "");
   keepAwake(instance);
-  // The top of the screen is the next turn's now, not the trip planner's.
-  drawSuggest(instance, ui);
+  // The top of the screen is the next turn's now, not the suggestion box's.
+  drawFeedback(instance, ui);
 
   instance.watchId = navigator.geolocation.watchPosition(
     (fix) => onFix(instance, ui, fix),
@@ -641,8 +641,8 @@ function stopNavigation(instance, ui) {
   setNav(ui, {});
   setThen(ui, "");
   updateStats(instance, ui);
-  // Planning again, so the trip planner gets its corner back.
-  drawSuggest(instance, ui);
+  // Planning again, so the suggestion box gets its corner back.
+  drawFeedback(instance, ui);
   if ("speechSynthesis" in window) window.speechSynthesis.cancel();
 }
 

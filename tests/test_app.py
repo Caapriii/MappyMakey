@@ -7,6 +7,7 @@ import requests
 from streamlit.testing.v1 import AppTest
 
 import sheet_model
+import suggestions
 from alternatives import ALT_RADIUS_KM
 from incidents import normalize_item
 
@@ -468,6 +469,52 @@ def test_a_trip_longer_than_the_router_allows_says_so():
     assert route["distance_km"] == 240.0
     assert route["incident_detour"]["refused"] == "too-long"
     assert "live rerouting is limited to" in _sheet_text(route)
+
+
+def _suggest(app, text, seq=1):
+    """Submit a suggestion the way the island's Send button does (ADR 0021)."""
+    app.session_state["suggestion-request"] = {"id": "test", "seq": seq, "text": text}
+    app.run()
+    return [str(exception.value) for exception in app.exception]
+
+
+def test_a_suggestion_reaches_the_inbox(tmp_path, monkeypatch):
+    """The whole point of the button: what the user typed ends up somewhere I read."""
+    monkeypatch.setenv(suggestions.ENV_DIR, str(tmp_path))
+    app = AppTest.from_file(str(APP_SCRIPT), default_timeout=60)
+
+    assert _suggest(app, "Let me pin a stop I always use.") == []
+
+    stored = suggestions.entries(tmp_path)
+    assert [entry["text"] for entry in stored] == ["Let me pin a stop I always use."]
+    # And the island is told, under the seq it asked with, so it can say thank you.
+    result = app.session_state[suggestions.RESULT_KEY]
+    assert result["seq"] == 1
+    assert "Thank you" in result["ack"]
+    # No route was planned in this run: the context says so, and nothing else.
+    assert stored[0]["context"] == {"has_route": False}
+
+
+def test_an_empty_suggestion_writes_nothing(tmp_path, monkeypatch):
+    monkeypatch.setenv(suggestions.ENV_DIR, str(tmp_path))
+    app = AppTest.from_file(str(APP_SCRIPT), default_timeout=60)
+
+    assert _suggest(app, "   ") == []
+
+    assert suggestions.entries(tmp_path) == []
+    assert "Write a suggestion" in app.session_state[suggestions.RESULT_KEY]["error"]
+
+
+def test_a_suggestion_is_filed_once_not_once_per_rerun(tmp_path, monkeypatch):
+    """id:seq is the protocol's guard: a value still sitting there must not refile."""
+    monkeypatch.setenv(suggestions.ENV_DIR, str(tmp_path))
+    app = AppTest.from_file(str(APP_SCRIPT), default_timeout=60)
+
+    assert _suggest(app, "the speed card is hard to read") == []
+    app.run()  # a rerun with the same trigger value still in place
+    app.run()
+
+    assert len(suggestions.entries(tmp_path)) == 1
 
 
 

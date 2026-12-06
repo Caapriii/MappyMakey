@@ -326,10 +326,6 @@ function planRequest(instance, ui) {
     return;
   }
 
-  // The trip is worth offering back next time, so it goes into the device's own
-  // short log before anything is sent (see map_suggest.js).
-  rememberTrip(start, destination);
-
   instance.planPending = true;
   instance.planDirty = false;
   instance.planSeq += 1;

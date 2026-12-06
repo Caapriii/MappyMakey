@@ -276,6 +276,7 @@ def build_payload(
     radius_center=None,
     sheet=None,
     plan=None,
+    suggestion=None,
     frame_px=0,
     mode="plan",
 ):
@@ -291,13 +292,17 @@ def build_payload(
     attempt refused (ADR 0013 phase 3). It is sent even when a route exists, so
     the sheet can always be flipped back to editing without a round trip.
 
+    ``suggestion`` is the answer to the Suggestions button — the acknowledgement,
+    or the reason a submission was refused (ADR 0021). The island echoes the
+    request's ``seq`` so it can tell its own answer from one it has already shown.
+
     ``mode`` is ``"plan"`` for the trip view; the follow view reuses the same
     payload because the client already holds the route geometry and the
     manoeuvre table it needs to walk.
     """
     frame_px = int(frame_px or 0)
     if not route:
-        return {
+        payload = {
             "mode": mode,
             "schema_version": PAYLOAD_SCHEMA_VERSION,
             "empty": True,
@@ -306,6 +311,9 @@ def build_payload(
             # only thing on the screen: the shell is the map plus this form.
             **({"plan": plan} if plan else {}),
         }
+        if suggestion:
+            payload["suggestion"] = suggestion
+        return payload
 
     points = route.get("points") or []
     payload = {
@@ -362,6 +370,9 @@ def build_payload(
 
     if plan:
         payload["plan"] = plan
+
+    if suggestion:
+        payload["suggestion"] = suggestion
 
     return payload
 
