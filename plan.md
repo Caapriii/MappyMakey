@@ -1,7 +1,7 @@
 # MappyMakey → a Google Maps-class product (PWA-first)
 
 > This is the forward plan. It builds on the current repo state (commit `00ec891`,
-> tag `v0.2.12`; **372 passing pytest tests** at the time of writing, after Phase 0's
+> tag `v0.2.12`; **373 passing pytest tests** at the time of writing, after Phase 0's
 > first slices and the latency work in ADR 0019) and on the decisions already recorded
 > in `docs/adr/`. It deliberately does **not** rewrite what exists — it turns the
 > existing "Streamlit + MapLibre island" into a product client, per the exit strategy
@@ -201,20 +201,21 @@ tiles, and gives guidance on the cached line with the "offline" badge visible.
 
 ---
 
-## 5. Security roadmap (from `SECURITY.md`)
+## 5. Security roadmap
 
-Prioritised; items repeat from `SECURITY.md` so the plan is self-contained.
+`SECURITY.md` owns the findings; this is the order to fix them in, with what is
+already closed. Nothing is repeated here — the audit is the source.
 
 1. **Auth & quotas (Phase 1)** — the single most important thing before this is a
-   *product*. There is no auth today: bound to `127.0.0.1`, do **not** tunnel it publicly
-   as-is (the README's `cloudflared` tip is for a single trusted user, not a competitor).
-2. **Vendor the CDN JS + CSP (Phase 0)** — removes the unsandboxed-island × CDN-integrity
-   exposure (the island runs without a sandbox by design).
-3. **Uniform HTML-escape at the sink (Phase 0)** — Python already escapes; make JS
-   escape too, and close the `sources` + `failure.limit.label` interpolations.
+   *product*. Nothing is authenticated today, so a public URL is an open billing tap;
+   the README's `cloudflared` tip is for one trusted user, not a competitor.
+2. ~~Vendor the CDN JS~~ — **done (ADR 0018)**. The CSP still waits for the reverse proxy.
+3. ~~Uniform HTML-escape at the sink~~ — **done**: `escapeHtml` in the island, the
+   `sources` join escaped, both pinned by tests.
 4. **TLS + reverse proxy with HSTS, CSP, secure cookies** — mandatory once internet-facing.
-5. **Secret hygiene**: env injection, rotation, move TomTom off query params.
-6. **Dependency & secret scanning in CI** (currently only tests/diagram run).
+5. ~~Secret hygiene~~ — **mostly done**: the TomTom key is a header, not a query param;
+   rotation still wants a secret store.
+6. ~~Dependency & secret scanning in CI~~ — **done**: `ruff check`, gitleaks, pip-audit.
 
 ---
 

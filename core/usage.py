@@ -13,7 +13,6 @@ Design notes (see ADR 0005):
   tracking people.
 """
 
-import json
 import os
 import sqlite3
 import time

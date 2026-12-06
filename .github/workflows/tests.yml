@@ -43,6 +43,24 @@ jobs:
       - name: Run the island's maths tests
         run: node --test 'ui/tests/*.test.mjs'
 
+  lint:
+    # The ratchet. Unused imports, unused variables and undefined names are
+    # caught here instead of six months later — the first run found a NameError
+    # on the no-key path of tools/spike_orbis.py.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Ruff
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+          ruff check .
+
   vendor:
     # Phase 0's other half (plan.md): the island's libraries are committed,
     # pinned and checksummed. `--check` verifies the tree offline against

@@ -12,7 +12,6 @@ that spike and shape this module:
   (the dual-router decision in ADR 0005).
 """
 
-import math
 import os
 
 import requests

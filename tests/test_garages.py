@@ -726,6 +726,28 @@ def test_bulk_route_positions_match_the_scalar_version():
         assert offset_km == pytest.approx(expected_offset)
 
 
+def test_the_scalar_fallback_agrees_when_numpy_is_absent(monkeypatch):
+    """numpy is declared now, so this path would otherwise never run in CI.
+
+    `geo` keeps a scalar fallback for an environment without numpy; the two must
+    not disagree about where a stop sits on the route, or a fresh install would
+    plan differently from this machine.
+    """
+    points = [(0.0, index * 0.005) for index in range(60)]
+    cum = cumulative_km(points)
+    targets = [(0.01, 0.05), (0.0, 0.15), (-0.02, 0.2)]
+
+    vectorised = nearest_route_positions(targets, points, cum)
+    monkeypatch.setattr("geo.np", None)
+    fallback = nearest_route_positions(targets, points, cum)
+
+    # Flattened: pytest.approx compares sequences of numbers, not tuples of them.
+    def flat(pairs):
+        return [value for pair in pairs for value in pair]
+
+    assert flat(fallback) == pytest.approx(flat(vectorised))
+
+
 def test_planning_accepts_a_precomputed_station_list():
     stations = [_fuel_station("Provided", 79.0)]
 

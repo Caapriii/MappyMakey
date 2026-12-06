@@ -80,13 +80,14 @@ part is what *doesn't* cross the boundary.
 ```
 ┌───────────────────────── phone browser ─────────────────────────┐
 │  Streamlit page shell                MapLibre island            │
-│  (app.py → form/route/stop views)    (ui/map_component.js)      │
+│  (app.py: shell → plan → map → stop)  (ui/map_component.js)     │
 └────────────┬─────────────────────────────────▲──────────────────┘
              │ rerun on interaction            │ data = JSON payload
              │                                 │ triggers: stop_click, recalc
 ┌────────────▼─────────────────────────────────┴──────────────────┐
 │  Python app layer (one Streamlit process)                       │
-│  routing · Garages · alternatives · incidents · trip_planning   │
+│  routing · stations · alternatives · incidents · trip_planning  │
+│  plan_inputs · sheet_model · map_payload · trip_data            │
 └────────────┬────────────────────────────────────────────────────┘
              │ HTTPS (keys server-side)
 ┌────────────▼────────────────────────────────────────────────────┐
@@ -214,10 +215,10 @@ Decisions are recorded as ADRs, including the ones that *failed* verification.
 
 ## Testing
 
-**372 Python tests + 48 JavaScript tests, no network access, ~7 seconds.**
+**373 Python tests + 48 JavaScript tests, no network access, ~7 seconds.**
 
 ```bash
-pytest -q                                    # 372 passed
+pytest -q                                    # 373 passed
 tools/node.sh --test 'ui/tests/*.test.mjs'   # 48 passed (fetches node once into var/)
 ```
 
@@ -298,23 +299,14 @@ a fix snapping to an earlier pass of a route that doubles back) were both in the
 
 ## Roadmap
 
-1. ✅ **Provider boundary wired** for routing, places and traffic (V0.2.8–V0.2.11). Remainder: make a
-   live vendor the default rather than an opt-in switch, once its quota cost is understood.
-2. ✅ **Self-hosted basemap** supported (V0.2.9): `MAPPYMAKEY_TILES_URL` plus [docs/tiles.md](docs/tiles.md).
-   Remainder: pick a permanent home for the 232 MB ZA extract and serve it over TLS.
-3. ✅ **`app.py` split** into a 150-line page plus planning and view modules (V0.2.12,
-   [ADR 0010](docs/adr/0010-splitting-app-py.md)), and ✅ **`Garages.py` split** into geometry, search,
-   details and planner ([ADR 0012](docs/adr/0012-splitting-garages-py.md)). Next: the client island's
-   shell (ADR 0013).
-4. Verify off-route recalculation on a real drive (ADR 0007 is implemented but untested on road).
-5. **UI, per [ADR 0013](docs/adr/0013-island-owns-the-shell.md):** the map *is* the page — the trip
-   inputs, the ETA, the actions and the status all live in the island's bottom sheet, and `app.py`
-   renders nothing above the map (a test fails if a widget comes back). There is no external
-   hand-off: the island navigates the trip itself
-   ([ADR 0015](docs/adr/0015-turn-by-turn-guidance.md)). Remaining: stop *details* as sheet content
-   (phase 4) and polish (phase 5).
-6. Snapshot cache: last plan in `localStorage`, rendered with an "as of" badge when the network drops —
-   the cheap half of offline (ADR 0013); tile pre-download is the expensive half.
+[`plan.md`](plan.md) is the single roadmap — phased, gated, and updated as phases land.
+Only two things are worth duplicating here:
+
+- **Done since v0.2.12:** provider boundary, self-hosted basemap support, the `app.py` and
+  `Garages.py` splits, the island owning the shell (planning in the sheet), turn-by-turn
+  guidance, vendored libraries, and a three-second plan (ADRs 0013, 0015–0019).
+- **Not yet verified on a road:** off-route recalculation (ADR 0007) and the camera at
+  speed. One test drive has been completed; its write-up is still pending.
 
 ---
 

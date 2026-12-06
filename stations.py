@@ -13,7 +13,7 @@ import requests
 
 from dotenv import load_dotenv
 
-from geo import encode_polyline6, haversine_km, _with_route_positions
+from geo import encode_polyline6, haversine_km
 
 load_dotenv()
 

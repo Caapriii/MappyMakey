@@ -1,0 +1,23 @@
+# Ruff is the anti-bloat ratchet: it is the reason an unused import or a dead
+# variable gets caught now rather than in six months. Lint only — `ruff format`
+# is deliberately not enforced, because rewriting 10k lines is churn nobody
+# asked to review.
+[tool.ruff]
+line-length = 88
+# The guards in tests keep the py3.14 syntax the app is developed on.
+target-version = "py313"
+extend-exclude = ["static/vendor", "var", ".venv"]
+
+[tool.ruff.lint]
+# E/W: pycodestyle, F: pyflakes (unused imports and variables, the point here).
+select = ["E", "F", "W"]
+ignore = [
+    # Long docstrings and comments in this repo are deliberate prose.
+    "E501",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests patch module attributes and re-bind names on purpose.
+"tests/*" = ["F401", "F811"]
+# The island's JS is composed, not imported: these tools read files as text.
+"tools/*" = ["E402"]

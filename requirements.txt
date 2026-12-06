@@ -4,3 +4,8 @@
 streamlit==1.67.0
 requests==2.34.2
 python-dotenv==1.2.4
+# geo.nearest_route_positions has a vectorised path and a scalar fallback, and it
+# was running the fast one on the dev machine and the slow one in CI — the
+# dependency was installed but never declared. Declared now, with a test that
+# pins the fallback so it stays honest (ADR 0019's cleanup).
+numpy==2.5.5

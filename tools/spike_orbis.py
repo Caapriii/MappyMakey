@@ -21,7 +21,6 @@ import os
 import sys
 import time
 from pathlib import Path
-from urllib.parse import quote
 
 import requests
 
@@ -49,6 +48,9 @@ ROUTES = [
 ]
 ROUTING_URL = "https://api.tomtom.com/maps/orbis/routing/routes/calculate"
 INCIDENTS_URL = "https://api.tomtom.com/traffic/services/5/incidentDetails"
+# The report below prints this URL, so it has to exist even when no key is set —
+# without it, the no-key path raised NameError instead of explaining itself.
+SUGGEST_URL = "https://api.tomtom.com/maps/orbis/places/suggest"
 ROUTING_ATTRIBUTES = "routes{summary,legs{instructions,points},sections}"
 GEOCODE_URL = "https://api.tomtom.com/maps/orbis/geocoding/geocode"
 # Deliberately no Attributes header: field selection hid guidance and sections.
@@ -176,7 +178,6 @@ def gate_g1(origin, destination):
         return Result("G1", False, f"no routes in {size} B response")
     route = routes[0]
     _dump("route.json", route)
-    keys = sorted(route.keys())
     instructions = route.get("instructions") or []
     legs = [leg for leg in (route.get("legs") or []) if isinstance(leg, dict)]
     for leg in legs:  # some responses nest them per leg

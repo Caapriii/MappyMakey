@@ -408,7 +408,7 @@ def _plan_fuel(route, range_km):
             stations=stations,
         )
     except requests.Timeout:
-        # Retries and partial corridors live in Garages, so this only fires
+        # Retries and partial corridors live in stations.py, so this only fires
         # when Geoapify never answered at all.
         route["stops"] = []
         route["fuel_plan_error"] = (

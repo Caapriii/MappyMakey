@@ -1,4 +1,7 @@
 -r requirements.txt
 
-# Test-only dependency. The suite is network-free, so this is all CI needs.
+# Test-only dependencies. The suite is network-free, so this is all CI needs.
 pytest==9.2.0
+# Lint. `ruff check .` is the ratchet against unused imports and undefined names;
+# it found a latent NameError in tools/spike_orbis.py the first time it ran.
+ruff==0.17.6
