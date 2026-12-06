@@ -2,15 +2,24 @@
 
 [![tests](https://github.com/Caapriii/MappyMakey/actions/workflows/tests.yml/badge.svg)](https://github.com/Caapriii/MappyMakey/actions/workflows/tests.yml)
 
-**Fuel-aware long-distance trip planning for South Africa, with live incidents and a phone-first follow view.**
+**Fuel-aware long-distance trip planning for South Africa — plan, fuel, live incidents and
+turn-by-turn guidance in one installable app, with no hand-off to another maps app.**
 
 Most planners let you *add* fuel stops. MappyMakey **derives** them: give it your tank size and
 consumption, and it works out where you have to stop for fuel, then plans the route through those
 stops. On top of that it layers the live incidents South African drivers actually care about —
 closures, protests, jams — and can reroute around them inside a detour budget you set.
 
-It runs as a Streamlit app with a hand-written MapLibre client island, so the map keeps its state
-while the GPS moves.
+**Scope, as it stands.** One Streamlit process *is* the product: the page, the planning engine, and
+the MapLibre island that draws the map and drives the guidance. It installs to a phone's home
+screen and opens full-screen (**ADR 0023**), serves its own basemap instead of borrowing one
+(**ADR 0025**), and the only things it sends anywhere are the metered provider calls a plan needs.
+
+It is **not** a multi-user service, and it is not a prototype waiting for a rewrite. ADR 0001
+sketched a React client behind a FastAPI backend; ADR 0013 replaced that by making the island the
+client, and the single-user constraint is deliberate — no accounts, no quotas, no billing. What is
+left on the platform list — auth, rate limits, offline — is written down in
+[`plan.md`](plan.md) rather than assumed.
 
 ![Runtime architecture](docs/architecture.svg)
 
@@ -21,14 +30,18 @@ while the GPS moves.
 | Working today | Not built (on purpose) |
 |---|---|
 | Geocode start/destination (street-level, ZA-scoped) | Lane guidance icons |
-| Turn-by-turn: an arrow, the distance at hero size, the instruction, and the turn after it (ADR 0017) | Offline maps |
-| Two spoken prompts per manoeuvre, arrival announced | Accounts, multi-user, billing |
-| Derive fuel stops from tank size × consumption | iOS-specific tuning |
-| Alternative stations within a radius, with detour cost | Desktop layout (this is a phone app) |
+| Turn-by-turn: an arrow, the distance at hero size, the instruction, and the turn after it (ADR 0017) | Offline maps, and the automatic install prompt (ADR 0024 has the proxy that would give both) |
+| Two spoken prompts per manoeuvre, arrival announced, muted until asked (ADR 0020) | Accounts, multi-user, billing |
+| The next fuel stop or incident named under the turn card — "Fuel stop in 45 km" (ADR 0022) | iOS-specific tuning |
+| Derive fuel stops from tank size × consumption | Desktop layout (this is a phone app) |
+| Alternative stations within a radius, with detour cost | |
 | Live incidents placed on the route and drawn along the road where the vendor surveys it, dashed when approximate | |
 | Detour around blockages inside a km budget | |
 | Off-route detection + recalculation from your position | |
-| Follow view: GPS dot, follow camera, wake lock, speed, ETA-led trip sheet | |
+| Follow view: GPS dot, follow camera, wake lock, speed, ETA-led panel | |
+| Installs to the home screen; opens standalone with no browser chrome; start defaults to the phone's position (ADR 0023) | |
+| A feedback channel that reaches the developer: type it, press Send, it lands as a file (ADR 0021) | |
+| Its own basemap, served same-origin — 5 s cold instead of 12 s (ADR 0025) | |
 
 The honest one-liner: **the whole trip in one app — plan, fuel, incidents, turn-by-turn — with no
 hand-off to another maps app**, plus planning intelligence the commercial apps don't do.
@@ -101,15 +114,18 @@ part is what *doesn't* cross the boundary.
 
 ```
 ┌───────────────────────── phone browser ─────────────────────────┐
-│  Streamlit page shell                MapLibre island            │
-│  (app.py: shell → plan → map → stop)  (ui/map_component.js)     │
+│  Streamlit page shell              MapLibre island (app shell)  │
+│  (app.py: shell → plan → map → stop)  (ui/*.js, composed)        │
 └────────────┬─────────────────────────────────▲──────────────────┘
              │ rerun on interaction            │ data = JSON payload
-             │                                 │ triggers: stop_click, recalc
+             │                                 │ triggers: stop_click, recalc,
+             │                                 │           plan, suggest
 ┌────────────▼─────────────────────────────────┴──────────────────┐
 │  Python app layer (one Streamlit process)                       │
 │  routing · stations · alternatives · incidents · trip_planning  │
 │  plan_inputs · sheet_model · map_payload · trip_data            │
+│  suggestions.py → var/suggestions/*.json                 (0021) │
+│  serves static/tiles/za.pmtiles with Range, same origin  (0025) │
 └────────────┬────────────────────────────────────────────────────┘
              │ HTTPS (keys server-side)
 ┌────────────▼────────────────────────────────────────────────────┐
@@ -126,8 +142,10 @@ Three invariants worth knowing:
 2. **Geometry is Python.** Fuel legs, detour budget, stop selection, coordinate flipping and the
    manoeuvre table all live in `map_payload.py` — pure, framework-free, unit-tested. JavaScript
    renders; it does not decide.
-3. **The basemap is read straight from the tileset** by the browser (PMTiles over HTTP range
-   requests). No tile proxy, no tile key, no server hop per pan.
+3. **The basemap is read straight from a tileset** by the browser (PMTiles over HTTP range
+   requests): no tile proxy, no tile key, no server hop per pan. Since ADR 0025 that archive is
+   served from this app's own origin (`static/tiles/za.pmtiles`), so a pan is a disk read rather
+   than a round trip to somebody else's CDN.
 
 ### The follow loop
 
@@ -198,8 +216,9 @@ prompts, arrival, the off-route countdown and the recalculate trigger:
 
 ```bash
 python tools/nav_harness.py --serve          # then poke window.__fix() by hand
-python tools/nav_check.py                    # 30 assertions, no GPS needed
+python tools/nav_check.py                    # 71 checks, no GPS needed
 python tools/nav_check.py --cdp http://127.0.0.1:9222   # drive the visible window instead
+python tools/pwa_check.py                    # 22 checks: Chrome's own installability verdict
 ```
 
 `--cdp` attaches to the window started by `tools/dev_browser.sh` rather than launching
@@ -223,7 +242,7 @@ Decisions are recorded as ADRs, including the ones that *failed* verification.
 
 | ADR | Decision |
 |---|---|
-| [0001](docs/adr/0001-delivery-pwa.md) | Ship a PWA; keep Streamlit as the ops console |
+| [0001](docs/adr/0001-delivery-pwa.md) | Ship a PWA; keep Streamlit as the ops console *(its React client was replaced by 0013 — the island is the product — and delivery arrived as 0023)* |
 | [0002](docs/adr/0002-self-host-ors.md) | Self-host OpenRouteService for production |
 | [0003](docs/adr/0003-area-safety-h3.md) | Safety data is area-level: it ranks, never filters |
 | [0004](docs/adr/0004-live-incident-delay-model.md) | Model live-incident delay on the plan *(proposed)* |
@@ -235,7 +254,7 @@ Decisions are recorded as ADRs, including the ones that *failed* verification.
 | [0010](docs/adr/0010-splitting-app-py.md) | Split `app.py` into a 150-line page and eight modules, by relocation only |
 | [0011](docs/adr/0011-incident-geometry-as-lines.md) | Keep the vendor's road geometry and draw incidents as lines; drop anything off the route |
 | [0012](docs/adr/0012-splitting-garages-py.md) | Split `Garages.py` into geometry, search, details and planner — no compatibility façade |
-| [0013](docs/adr/0013-island-owns-the-shell.md) | The island owns the shell: full-bleed map, bottom sheet, planning in the sheet *(phases 0–3 done)* |
+| [0013](docs/adr/0013-island-owns-the-shell.md) | The island owns the shell: full-bleed map, bottom sheet, planning in the sheet *(phases 0–4 done)* |
 | [0014](docs/adr/0014-island-js-test-harness.md) | Extract the island's maths to `ui/map_math.js` and test it with `node --test` |
 | [0015](docs/adr/0015-turn-by-turn-guidance.md) | The manoeuvre *ahead* (a step's sentence belongs to its start), tracked progress, two spoken prompts, arrival, and named GPS failure states *(verified in a browser; not yet on a drive)* |
 | [0016](docs/adr/0016-no-external-directions-handoff.md) | Delete the Google Maps hand-offs: the island is the navigation, and nothing hands the drive to another app |
@@ -253,11 +272,13 @@ Decisions are recorded as ADRs, including the ones that *failed* verification.
 
 ## Testing
 
-**373 Python tests + 48 JavaScript tests, no network access, ~7 seconds.**
+**404 Python tests + 50 JavaScript tests, no network access, ~8 seconds.** On top of those, two
+browser suites that need a real Chromium: 71 follow-loop checks (`tools/nav_check.py`) and 22
+installability checks (`tools/pwa_check.py`).
 
 ```bash
-pytest -q                                    # 373 passed
-tools/node.sh --test 'ui/tests/*.test.mjs'   # 48 passed (fetches node once into var/)
+pytest -q                                    # 404 passed
+tools/node.sh --test 'ui/tests/*.test.mjs'   # 50 passed (fetches node once into var/)
 ```
 
 `tools/node.sh` exists because `node` is not guaranteed to be on `PATH`: it downloads the
@@ -285,6 +306,8 @@ a second. The tool reports each phase so the next optimisation has a number to b
 | `test_alternatives.py` | radius search, detour cost, station replacement, recalculation |
 | `test_geo.py` | a "lat, lon" string is a position and everything else is a place name |
 | `test_suggestions.py` | the suggestion inbox: what is stored, what is refused, and the filename never comes from the text |
+| `test_tiles.py` | whose basemap wins — env, a local archive under Streamlit's cap, or the public mirror — plus range arithmetic |
+| `test_pwa.py` | the manifest says what Chrome needs, icons are the size they claim, colours match the map's tokens |
 | `test_app.py` | the Streamlit flow end to end via `AppTest`, including component triggers |
 | `test_app_contract.py` | the page's contract: widget keys, session defaults, replan isolation |
 | `test_map_payload.py` | coordinate order, radius polygon, bounds, manoeuvre table |
@@ -292,7 +315,7 @@ a second. The tool reports each phase so the next optimisation has a number to b
 | `test_recalc.py` | off-route detection and replanning from a position |
 | `test_secrets.py` | API keys never reach an error message or log line |
 | `test_usage.py`, `test_provider_budget.py` | usage accounting and per-plan call budgets |
-| `test_map_component_js.py` | the island is two JS files composed into one module; nothing defined twice |
+| `test_map_component_js.py` | the island is seven JS files composed into one module; nothing defined twice |
 | `ui/tests/map_math.test.mjs` | `node --test`: the turn ahead, tracked progress, off-route distance, guidance distances, arrival clock, incident lines |
 
 Everything that talks to a provider is faked at the module boundary. The suite also asserts
@@ -309,6 +332,10 @@ a fix snapping to an earlier pass of a route that doubles back) were both in the
 ## Known limitations
 
 - **No auth.** It is a single-user app you run yourself. Don't expose it publicly as-is.
+- **No install prompt, no offline.** Both need a service worker, and Streamlit's static route cannot
+  host one for the app's scope, so installing goes through the browser menu or *Add to Home Screen*
+  ([ADR 0023](docs/adr/0023-installable-now.md)) and offline waits on the proxy in
+  [ADR 0024](docs/adr/0024-the-proxy-a-worker-needs.md).
 - **The plan depends on providers.** Geocoding and routing come from HeiGIT's
   OpenRouteService; on 2026-12-04 both its hosts refused connections and took every
   plan with them, so a refusal retries once on Geoapify (whose key is already here
@@ -316,10 +343,12 @@ a fix snapping to an earlier pass of a route that doubles back) were both in the
   retried elsewhere: the provider may have served and charged for it, and a second
   one would plan without the same traffic data. A 4xx is never retried
   — see [ADR 0008](docs/adr/0008-provider-outage-fallback.md).
-- **Basemap defaults to a public mirror.** Tiles come from Protomaps' Source Cooperative mirror unless
-  `MAPPYMAKEY_TILES_URL` points somewhere better. [docs/tiles.md](docs/tiles.md) has the extract and
-  serving recipe — measured 232 MB for South Africa at `--maxzoom=13`, and `tools/serve_tiles.py`
-  covers the fact that PMTiles needs HTTP Range.
+- **The basemap is ours, and that is a 105 MB file you make once.** With `static/tiles/za.pmtiles`
+  present the app serves it same-origin — Streamlit answers Range, and the measured cold load went
+  **12 s → 5 s** ([ADR 0025](docs/adr/0025-the-basemap-is-ours.md)). Without it, tiles come from
+  Protomaps' Source Cooperative mirror at ~1.2 s per range request. Streamlit refuses to serve a
+  static file over 200 MiB, which is why the served extract is `--maxzoom=12`; `docs/tiles.md` has
+  both extracts, and `tools/serve_tiles.py` for the bigger one on its own port.
 - **`core/` is wired for routing, places and traffic.** `routing.geocode()` / `routing.get_route()`
   resolve `core.providers`, so `ROUTING_PROVIDER` / `PLACES_PROVIDER` switch the vendor by config with
   usage accounting on every paid call. Vendor traffic (`TRAFFIC_PROVIDER=tomtom`) is merged with the
@@ -369,7 +398,7 @@ incident_view.py   incident marker colour and popup markup
 trip_planning.py   plan pipeline, source merge, live detour, off-route recalculation
 trip_data.py       the st.cache_data wrappers — one place where every TTL lives
 map_payload.py     pure payload builders — geometry, bounds, manoeuvre table (unit-tested)
-map_view.py        mounts the MapLibre island
+map_view.py        mounts the island and decides which basemap it reads
 ui/                the island, composed in this order by map_view.ISLAND_JS:
                    pwa.js (head tags: manifest, theme colour, safe-area viewport),
                    map_math.js (pure, node-tested), map_layers.js (style, sources,
@@ -379,6 +408,8 @@ ui/                the island, composed in this order by map_view.ISLAND_JS:
 static/manifest.json  installability: name, scope, icons, splash colours (ADR 0023)
 static/icons/      the mark as SVG + the PNGs the manifest declares; regenerate with
                    tools/make_icons.py (the PNGs are committed, so CI needs no rasteriser)
+static/tiles/      the basemap extract (gitignored): served by Streamlit itself, with Range,
+                   from this origin — docs/tiles.md, ADR 0025
 static/vendor/     the island's libraries, committed and pinned (ADR 0018); regenerate with
                    tools/vendor_ui.py, verified by `--check` in CI
 routing.py         geocoding and directions (OpenRouteService)

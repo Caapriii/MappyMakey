@@ -25,6 +25,7 @@ field does not need a bump: the client tolerates keys it does not know.
 | `radius` | `{polygon, km, center}` | Alternatives search circle, when a stop is open. |
 | `sheet` | `{title, rows}` | The bottom sheet's content: `rows` are `{text, tone, title}` with tone `heading`/`note`/`info`/`warn`. Built by `sheet_model.py`, so the sheet and the page cannot drift. There are no `actions`: the island navigates the trip itself, so there is no external directions link to hand off (ADR 0015). |
 | `plan` | `{start, destination, tank, economy, unit, units, radius, radii, incidents, avoid, error, range_km, limits}` | The sheet's own trip form (ADR 0013 phase 3). Sent even when `sheet` is present, so the trip can be edited without a round trip; `error` is the sentence the last attempt was refused with, and `radii`/`limits` are what the island is allowed to offer. **`economy` is in `unit`** — the sheet shows km/L or L/100km, so Python round-trips whichever the driver chose and converts to canonical km/L at the edge. Without a route the sheet shows only this. |
+| `suggestion` | `{seq, ack}` \| `{seq, error}` | The answer to the Suggestions box (ADR 0021): the acknowledgement, or the reason a submission was refused. `seq` is echoed from the trigger so the island can match an answer to the idea it actually sent, rather than re-showing one from an earlier rerun. |
 | `frame_px` | int | The height the page has given the island (Streamlit's component height). The island fills the frame or the visible screen, whichever is smaller, and pins itself to the screen only when it reaches the bottom — so a page that reserves room below the map for something else (the open stop's panel) needs no separate reserve. `0` means "no frame": fill the screen. |
 | `failure` | see below | Only when the fuel range is short. |
 
@@ -45,6 +46,7 @@ The island writes these into component state; `app.py` reads them after the reru
 | `stop_click` | station id string | A stop marker was tapped; toggles selection. |
 | `recalc` | `{lat, lon, id, seq}` | The driver left the route and asked to re-plan. `id:seq` is unique per request so a stale value cannot fire twice. |
 | `plan` | `{id, seq, start, destination, tank, economy, unit, radius, incidents, avoid}` | The sheet's Plan button (ADR 0013 phase 3). `id:seq` again, same reason. Every number is re-validated and clamped in `plan_inputs.normalise` — the sheet's `<input min/max>` is advice, not enforcement. |
+| `suggest` | `{id, seq, text}` | The Suggestions box's Send button (ADR 0021). Exactly these three keys: no trip, no position, nothing about the device travels with it. Text is trimmed in the browser (an empty box never leaves it) and re-validated server-side, which files one JSON record in the inbox and answers with `suggestion`. |
 
 ## Invariants
 
