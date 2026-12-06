@@ -50,7 +50,10 @@ MappyMakey is actually good at, on a phone, as a PWA.
 
 ### What is *not* there yet (the gap)
 
-- **No PWA machinery**: no manifest, no service worker, no offline shell, no install flow.
+- **No PWA machinery beyond install**: the manifest, icons and head tags ship
+  (ADR 0023) and Chrome will install the app, but there is **no service worker**, so
+  no install prompt and no offline shell — the proxy that would allow one is
+  scoped in ADR 0024 and not built.
 - **No backend**: one Streamlit process. ADR 0001 says the product client is a React PWA
   served by **FastAPI**, with Streamlit retained as the internal ops console.
 - **No auth / accounts / rate limits / quota enforcement** (only *accounting*).
@@ -149,16 +152,25 @@ an unauthenticated `plan` call is rejected.
 
 **Goal:** installable, offline-shell, phone-first. *This is "the PWA" the task asks for.*
 
-- [ ] Web app manifest + icons (install, fullscreen; safe-area tokens already exist).
+- [x] Web app manifest + icons (install, fullscreen; safe-area tokens already exist) —
+      done in ADR 0023, verified by `tools/pwa_check.py` against Chrome's own
+      `Page.getInstallabilityErrors`.
 - [ ] Service worker: precache the app shell + vendored JS; cache last plan payload in
       `localStorage` with an "as of HH:MM" badge (the cheap half of offline, ADR 0013).
+      **Blocked on ADR 0024**: `/app/static` is served without `Service-Worker-Allowed`,
+      so a worker cannot control `/` without a proxy in front of Streamlit.
 - [ ] Decide client stack: **recommend** a small React (or frameworkless-vite) app — ADR
       0001 already names React; the payload contract is what ports, `map_math.js` maps over
       verbatim. Keep the island as a proven reference until the port reaches parity.
 - [ ] Wire the existing `plan_requested`/`stop_click`/`recalc` trigger protocol to the API.
 
-**Gate:** Lighthouse "installable" passes; after a first visit the app opens to a usable
-map with no network; the GPS→banner nav loop matches the island's behaviour.
+**Gate:** `tools/pwa_check.py` passes — Chrome's `Page.getInstallabilityErrors` is
+empty, the head tags are present, and every icon is served at its declared size.
+Lighthouse's PWA category was removed by Chrome, so it cannot be the gate. The
+second half — *after a first visit the app opens to a usable map with no network* —
+is still open and needs ADR 0024, because a Streamlit payload cannot exist offline.
+The GPS→banner nav loop is already checked in `tools/nav_check.py` against the real
+island in a shadow root.
 
 ### Phase 3 — Feature parity, then climb toward "competitor"
 

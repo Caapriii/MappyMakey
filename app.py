@@ -11,6 +11,8 @@ arrives as a *trigger* — the sheet's Plan button — and everything here is bu
 out of the trigger protocol.
 """
 
+from pathlib import Path
+
 import streamlit as st
 
 import plan_inputs
@@ -212,8 +214,13 @@ def _handle_suggestion_request(map_result, has_route):
     return True
 
 
+# The installed app's icon is the same file the manifest declares, so the browser
+# tab and the home screen cannot disagree about what this app looks like (ADR 0023).
+ICON_PATH = Path(__file__).resolve().parent / "static" / "icons" / "icon-192.png"
+
 st.set_page_config(
     page_title="MappyMakey",
+    page_icon=str(ICON_PATH),
     layout="centered",
 )
 install_session_defaults()

@@ -11,11 +11,13 @@ import streamlit as st
 
 UI_DIR = Path(__file__).resolve().parent / "ui"
 
-# The island is composed in this order. Maths first (it is the tested half and
-# nothing in it depends on the DOM), then the map, the sheet, the suggestions,
-# the follow loop, and the mount last so `export default` is the module's entry
-# point.
+# The island is composed in this order. The head tags first (the manifest link and
+# the safe-area viewport must exist before anything measures the screen), then maths
+# (the tested half, which depends on nothing in the DOM), then the map, the sheet,
+# the suggestions, the follow loop, and the mount last so `export default` is the
+# module's entry point.
 ISLAND_JS = (
+    "pwa.js",
     "map_math.js",
     "map_layers.js",
     "map_sheet.js",

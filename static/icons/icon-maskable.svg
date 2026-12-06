@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img"
+     aria-label="MappyMakey">
+  <!-- The maskable variant: the same mark at 56%, inside the safe zone Android
+       guarantees will not be cropped (the inner 80% circle). Full-bleed
+       background, because a maskable icon is never given a shape of its own. -->
+  <rect width="512" height="512" fill="#0e1116"/>
+  <g transform="translate(256 256) scale(0.56) translate(-256 -256)">
+    <path d="M136 408V320a48 48 0 0 1 48-48h144a48 48 0 0 1 48-48V168"
+          fill="none" stroke="#4ea1ff" stroke-width="52" stroke-linecap="round"/>
+    <circle cx="376" cy="168" r="46" fill="#4ade80"/>
+  </g>
+</svg>

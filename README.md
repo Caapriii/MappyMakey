@@ -52,6 +52,22 @@ streamlit run app.py               # http://127.0.0.1:8501
 **Requires Python 3.14 and Streamlit 1.67+** (the map uses `st.components.v2`, which is new).
 That is exactly what CI runs and what the pinned `requirements.txt` was verified against.
 
+### Install it on a phone
+
+The app is installable (**ADR 0023**), and `http://127.0.0.1:8501` counts as a secure
+context, so it installs on the machine that runs it. A phone needs HTTPS — any tunnel
+or proxy with a certificate will do, because the manifest is served same-origin from
+`/app/static/`.
+
+- **Android / desktop Chrome:** menu → *Install MappyMakey* (or the install icon in
+  the address bar). Opens standalone, no browser chrome.
+- **iOS Safari:** Share → *Add to Home Screen*.
+
+There is no automatic install prompt: that needs a service worker, and Streamlit's
+static files cannot host one for the app's scope (**ADR 0024** has the proxy that
+would change it). The same reason means there is no offline mode — the app is
+server-driven by design.
+
 ### Keys you need
 
 | Variable | Used for | Where |
@@ -223,6 +239,8 @@ Decisions are recorded as ADRs, including the ones that *failed* verification.
 | [0020](docs/adr/0020-fixed-panel-and-local-suggestions.md) | The trip panel is fixed, the start defaults to the phone's position, and guidance starts muted *(its suggestions decision is superseded by 0021)* |
 | [0021](docs/adr/0021-suggestions-are-feedback.md) | Suggestions are the user's feedback: one JSON file per idea in `var/suggestions/`, read with `tools/suggestions.py` — no account, no token in the browser |
 | [0022](docs/adr/0022-what-the-driver-needs.md) | The settings sit above the plan button, the panel's planning paperwork leaves while driving, and the next stop or incident is named under the turn card |
+| [0023](docs/adr/0023-installable-now.md) | Installable without a service worker: manifest, icons and head tags injected by the island, gated on Chrome's own `Page.getInstallabilityErrors` |
+| [0024](docs/adr/0024-the-proxy-a-worker-needs.md) | *(proposed, not built)* The proxy that would let a service worker own `/` — the install prompt and an offline fallback page, and why that is not worth a hop yet |
 
 ---
 
@@ -342,10 +360,14 @@ trip_data.py       the st.cache_data wrappers — one place where every TTL live
 map_payload.py     pure payload builders — geometry, bounds, manoeuvre table (unit-tested)
 map_view.py        mounts the MapLibre island
 ui/                the island, composed in this order by map_view.ISLAND_JS:
+                   pwa.js (head tags: manifest, theme colour, safe-area viewport),
                    map_math.js (pure, node-tested), map_layers.js (style, sources,
                    layers, markers), map_sheet.js (the fixed panel, the plan form,
                    the start field), map_feedback.js (the Suggestions box),
                    map_nav.js (the follow loop), map_component.js (the mount)
+static/manifest.json  installability: name, scope, icons, splash colours (ADR 0023)
+static/icons/      the mark as SVG + the PNGs the manifest declares; regenerate with
+                   tools/make_icons.py (the PNGs are committed, so CI needs no rasteriser)
 static/vendor/     the island's libraries, committed and pinned (ADR 0018); regenerate with
                    tools/vendor_ui.py, verified by `--check` in CI
 routing.py         geocoding and directions (OpenRouteService)
@@ -362,9 +384,10 @@ core/              provider boundary + usage accounting + the pooled transport
 tools/             live-API spikes, the dev PMTiles server, the follow-loop harness
                    (nav_harness.py) + its browser assertions (nav_check.py), the visible dev
                    browser (dev_browser.sh), vendoring (vendor_ui.py), node (node.sh),
-                   the suggestion inbox reader (suggestions.py), and
+                   the suggestion inbox reader (suggestions.py), icon rendering
+                   (make_icons.py), the installability check (pwa_check.py), and
                    the plan's phase timer (plan_timing.py)
-tests/             372 tests + 48 JS (node)
+tests/             400 tests + 50 JS (node)
 docs/adr/          decision records, including failed verifications
 docs/payload.md    the Python↔island contract: fields, triggers, invariants
 docs/tiles.md      how to extract and serve your own basemap

@@ -14,6 +14,14 @@ primaryColor = "#4ea1ff"
 # phoning home about them.
 gatherUsageStats = false
 
+[client]
+# Once the app is installed (ADR 0023) the browser chrome is gone but Streamlit's
+# own is not: the hamburger, the deploy button and the run indicator would float
+# over a full-screen map. `minimal` keeps the menu reachable on hover and hides the
+# rest; there is no navigation to show, because the app is one page.
+toolbarMode = "minimal"
+showSidebarNavigation = false
+
 [server]
 # Bind to localhost so the app (and the API keys it uses) aren't reachable
 # from the local network. Change to "0.0.0.0" only if you add authentication.
