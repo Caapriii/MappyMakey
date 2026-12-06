@@ -177,26 +177,29 @@ def drive_incident_taps(page, check):
                     Math.round(rect.left), Math.round(rect.right)];
           };
           const sheet = box('[data-role="sheet"]');
+          const rail = box('.mm-rail');
           return {
             credit: box('.maplibregl-ctrl-attrib'),
             // A hidden panel would measure 0,0,0,0 and "under the panel" would be
             // vacuously false; the map's own bottom edge is the real limit then.
             sheet: sheet && sheet[1] > sheet[0] ? sheet : null,
             map: box('.mm-map'),
-            rail: box('.mm-rail'),
+            // Same for the rail: it is driving chrome, and before a drive it may
+            // hold nothing at all.
+            rail: rail && rail[1] > rail[0] ? rail : null,
           };
         }"""
     )
     floor = credit["sheet"][0] if credit["sheet"] else credit["map"][1]
     check(
         "the map's credit is not under the panel",
-        credit["credit"] and credit["credit"][1] <= floor,
+        credit["credit"] is not None and credit["credit"][1] <= floor,
         True,
     )
     check(
         "and it keeps clear of the rail",
-        credit["credit"] and credit["rail"]
-        and credit["credit"][3] <= credit["rail"][2],
+        credit["credit"] is not None
+        and (credit["rail"] is None or credit["credit"][3] <= credit["rail"][2]),
         True,
     )
 
@@ -237,6 +240,21 @@ def drive_incident_taps(page, check):
         {"sel": ".mm-dot--incident"},
     )
     check("the dot still opens the same card", "Closed for repairs" in still, True)
+
+    # A pile. Two reports on one junction draw as two dots on one pixel, and the
+    # top one owns every tap, so the lower one is unreachable unless something says
+    # so and something else shows both. (ADR 0028.)
+    badges = page.evaluate(
+        "(args) => window.__qAll(args.sel).map((dot) => dot.dataset.count || '')",
+        {"sel": ".mm-dot--incident"},
+    )
+    check("a junction with two incidents says how many", badges, ["2", "2"])
+    pile = tap(at(lat_of(150)))  # the dot itself, in the middle of the pile
+    check(
+        "and one tap opens a card listing both",
+        ["Closed for repairs" in pile, "Second closure report" in pile],
+        [True, True],
+    )
 
     # A tap on the road elsewhere dismisses it (closeOnClick is off, so this is the
     # island's own responsibility). Somewhere on bare map: clear of the card, above
@@ -280,7 +298,8 @@ def drive(page, check):
     mute = page.locator('[data-role="mute"]')
 
     # Guidance is off until it is asked for. The button is the state, so it reads
-    # as muted, and nothing has been spoken yet.
+    # as muted, and nothing has been spoken yet — but there is nothing to mute
+    # before a drive, so it waits for one rather than sitting there inert.
     check(
         "voice guidance starts muted",
         [
@@ -289,14 +308,7 @@ def drive(page, check):
         ],
         ["true", 0],
     )
-    # One tap is all it takes. The rest of this drive depends on it being on.
-    mute.dispatch_event("click")
-    page.wait_for_timeout(100)
-    check(
-        "and one tap turns it on",
-        mute.evaluate("el => el.dataset.active"),
-        "false",
-    )
+    check("and the mute button waits for the drive", mute.is_hidden(), True)
 
     planning_height = page.evaluate("window.__nav()")["sheetHeight"]
 
@@ -309,6 +321,15 @@ def drive(page, check):
         "navigation asks for a wake lock",
         page.evaluate("window.__wakeRequests >= 1"),
         True,
+    )
+    # One tap is all it takes, and the rest of this drive depends on it being on.
+    check("and the mute button arrives with the drive", mute.is_hidden(), False)
+    mute.click()
+    page.wait_for_timeout(100)
+    check(
+        "one tap turns guidance on",
+        mute.evaluate("el => el.dataset.active"),
+        "false",
     )
     # Driving is not planning: the trip's totals and counts leave the panel, and
     # what is coming next goes on the map with the turn card instead.

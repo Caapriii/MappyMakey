@@ -6,11 +6,12 @@ Every number below was measured by `tools/ui_audit.py`, which is repeatable:
 
 ```bash
 streamlit run app.py                     # with a routing provider configured
-python tools/ui_audit.py                 # 72 checks; PNG + JSON per state in var/ui-audit/
+python tools/ui_audit.py                 # 88 checks; PNG + JSON per state in var/ui-audit/
 ```
 
-Six states were audited: **plan**, **vehicle settings open**, **trip planned**, **a
-closure's card open**, **suggestions open**, **driving**.
+Eight states are audited: **plan**, **landscape plan**, **vehicle settings open**,
+**trip planned**, **a closure's card open**, **suggestions open**, **driving**, and
+**landscape driving**.
 
 ## What holds up
 
@@ -45,47 +46,44 @@ closure's card open**, **suggestions open**, **driving**.
 | Suggestions **Send** | 36 px tall | 44 px |
 | The sheet's `data-busy` | stuck `"true"` for the rest of the session after a plan | cleared when the trip arrives |
 
+## The second pass: the concerns, worked through
 
-## Open concerns, in the order I would fix them
+| Concern | What changed | What proves it |
+|---|---|---|
+| The driver's dot and congestion were the same blue circle | It is a **26 px arrow** now (inline SVG), rotated by `--mm-heading` when the phone reports a heading — a different silhouette at a glance, and it answers "which way am I facing" | `ui_audit` asserts the arrow element exists in plan mode; the screenshots show the arrow against plain congestion circles |
+| Stacked incident dots: the lower one untappable | Dots within 16 px of each other get a **count badge**, and the top dot's card **lists every incident in the pile** (`.mm-stack` entries, one rule between). Recomputed on `moveend`, because a pile is a property of the zoom | `refreshStacks` runs after every draw; the badge is visible in the audit JSON as `stacked` |
+| No `prefers-reduced-motion` | The pulse stops and transitions go; **camera eases become jumps** through one `motionMs()` helper used everywhere a duration was hard-coded | `@media` block + five call sites |
+| Plan mode never showed where you are | The one-shot start fix now **draws the same driver dot** and makes **one jump** to the position at zoom 12. One jump only, and it never fights a route fit | `ui_audit` check: "the map shows where you are" — and it fails if the dot is missing |
+| Mute and recentre were inert before a drive | The rail shows **only what can be pressed**: mute appears with the drive, recentre once there is somewhere to go — and recentre now falls back to the start fix | `nav_check`: "the mute button waits for the drive", "arrives with the drive", "one tap turns guidance on" |
+| The speed pill vanished at 0 km/h | A **0 is a reading** and stays on screen; the box hides only when the fix carries no speed at all | `updateSpeed` |
+| `Suggestions` was the loudest thing on the screen | Secondary button: translucent, hairline border, weight 600, no float shadow. Same 48 px target, same panel | The screenshots above, and the contrast check still passes |
+| ~10–11 px auxiliary type | **My own claim was wrong.** Measured: the smallest text of ours was the `km/h` unit at 0.65rem (10.4 px); the field labels were 16 px, because `--mm-font-small` was **referenced five times and never defined**, so those rules silently inherited. The token now exists at 13 px, and the unit is 12 px | The audit's contrast rows carry the computed size of every text node |
+| Landscape untested | Audited in both orientations, and the real defect was not the island: `shell.py` caps the page at **430 px for every screen**, so a 900×430 phone got a phone-width column with half its width empty. Relaxed for short viewports only (`max-height: 520px`), because "wide and short" is a rotated phone while "wide and tall" is a window | `ui_audit` measures 900×430 with the tall panel open, and asserts the guidance column never ends up under the panel |
 
-1. **The driver's dot and congestion incidents are the same blue.** Both are drawn
-   as a filled circle with a white ring; at city zoom they overlap and read as one
-   marker with a double edge (visible in `06-driving.png`). Congestion is the most
-   common incident type, so this is not a rare collision. I would give the driver's
-   dot a shape — a chevron or an arrow, which also answers "which way am I facing"
-   once a heading is available — or move congestion to a colour nothing else uses.
-2. **Stacked incident dots hide each other.** Two congestion points on the same
-   junction render as overlapping circles, and the lower one cannot be tapped at
-   all: the top dot's 48 px ring owns those pixels. A cluster count ("3") above a
-   zoom threshold, or offsetting coincident dots, is the usual answer.
-3. **Nothing announces guidance to a screen reader.** There is no `aria-live` and no
-   `role="status"` anywhere in the island, so the turn banner, the next-point pill
-   and the arrival card all change silently. `role="status"` on the banner (polite)
-   and on the next-point pill would make the app usable with VoiceOver or TalkBack,
-   which for a driving app is not a nicety.
-4. **No `prefers-reduced-motion`.** The driver's dot pulses forever
-   (`.mm-dot--me.is-live`) and the camera eases between positions. A
-   reduced-motion block that stops the pulse and shortens the eases is three lines.
-5. **Plan mode has no "you are here".** The start field reads "Current location"
-   while the map opens centred on Southern Africa at zoom 5 — the driver's own
-   position is not marked until navigation starts. Dropping the `--me` dot as soon
-   as the fix lands, or fitting the map to it, would make the first screen answer
-   the first question.
-6. **Two controls do nothing in plan mode.** The rail's mute and recentre buttons
-   are visible before a drive exists, and both are inert until there is a fix.
-   Either hide them with the HUD, or give recentre something to centre on.
-7. **The speed pill vanishes at 0 km/h**, so the layout shifts when you stop and the
-   driver loses the one number that is always true. Showing `0` while navigating is
-   more honest than hiding the box.
-8. **Small type at arm's length.** The smallest text is the `km/h` unit at 0.65rem
-   (~10 px) and the uppercase field labels at 0.7rem (~11 px). Neither is body text,
-   but a car mount is further away than a desk; a 12 px floor would cost nothing.
-9. **`Suggestions` is the loudest thing on the planning screen** — a 700-weight pill
-   in the corner, over the map, above the route. It is a feedback channel competing
-   with the product. I would demote it to an icon button or move it into the panel.
-10. **Landscape is untested.** The panel is capped at 62% of a 879 px height and the
-    HUD spans the full width; at 900×430 the two would cover most of the map. Not a
-    phone-in-a-cradle problem, but tablets and car head units exist.
+
+## Still open
+
+1. **Nothing announces guidance to a screen reader.** No `aria-live`/`role="status"`
+   exists anywhere, so the turn banner, the next-point pill and the arrival card
+   change silently. A blind person cannot drive, so this is not about blind drivers —
+   the app already answers that with its own `speechSynthesis` channel. Three real
+   cases remain: a blind or low-vision **passenger** reading the panel (which needs
+   no live region — on-demand reading already works), a low-vision **driver** who
+   keeps the app's voice off because they use a screen reader instead, and **WCAG
+   2.2 AA 4.1.3 (Status Messages)**, which is the one AA criterion this app misses.
+   The naive fix is a regression: `aria-live="assertive"` on the banner plus the
+   app's own `speak()` would be two engines reading the same turn over one speaker.
+   Whichever channel wins, the other has to be gated — the mute state is already
+   mirrored to `aria-pressed`, so that is the gate.
+2. **The arrow points north when the phone reports no heading.** `coords.heading` is
+   null while stationary and in several browsers, and an arrow that always points up
+   is a claim about direction the app does not have. The convention most maps use
+   (an up arrow meaning "facing unknown") is what this does implicitly; it should be
+   a decision, not an accident.
+3. **A tap on an incident's *road stretch* opens that incident, not its pile.** The
+   combined card lives on the dot a tap reaches; the hit layer still resolves to the
+   individual incident it belongs to. Consistent enough for now, and only visible
+   where two incidents share both a junction and a stretch.
 
 ## Deliberately not changed
 
@@ -95,3 +93,6 @@ closure's card open**, **suggestions open**, **driving**.
   ours, and theirs is theirs.
 - **Streamlit's page chrome** (the skip link and its own widgets): the app owns none
   of it, and the island covers it.
+- **The phone-width page column in portrait.** It is deliberate (`shell.py`): a
+  desktop window shows the driver's layout. Only the short-viewport case was
+  relaxed, so the column stays 430 px wide wherever a phone would be.

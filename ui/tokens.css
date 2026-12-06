@@ -72,6 +72,11 @@
   --mm-font-strong: 1rem;
   --mm-font-lead: 1.05rem;
   --mm-font-hero: 2.1rem;
+  /* The caption step. This was referenced five times and defined nowhere, so
+     every rule that asked for it fell back to `inherit` — field labels and the
+     suggestions heading were 16 px by accident rather than by design. 13 px keeps
+     the steps apart and stays above the 12 px floor the smallest text holds to. */
+  --mm-font-small: 0.8125rem;
 
   /* Guidance surfaces. The instruction card is darker than the panels so the
      number reads as the loudest object on the map. */

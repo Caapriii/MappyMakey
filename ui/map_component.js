@@ -30,6 +30,16 @@ const HOVER_CAPABLE =
 // here?" without guessing: a touchscreen laptop with no mouse reports false.
 console.info("MappyMakey map: hover capable =", HOVER_CAPABLE);
 
+// Motion is an affordance, not decoration: a driver who has asked the system for
+// less of it gets jumps instead of glides. Read per call, because the setting can
+// change while the app is open. The CSS half is a @media block in the island's
+// stylesheet — a pulse is not something JavaScript can be asked to stop.
+function motionMs(ms) {
+  if (typeof window.matchMedia !== "function") return ms;
+  const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+  return query && query.matches ? 0 : ms;
+}
+
 const instances = new WeakMap();
 // The most recently mounted island, so an orphaned one can be shut down rather
 // than left watching GPS and drawing into a detached map.
@@ -110,6 +120,9 @@ function redraw(instance, ui, payload, setTriggerValue) {
   drawMarkers(map, instance, payload, (stationId) => {
     setTriggerValue("stop_click", stationId);
   });
+  // Badges and combined cards for incidents that landed on the same pixel. Zoom
+  // decides a pile, so this runs again when the view settles (see the listener).
+  refreshStacks(map, instance);
   applyFocus(map, instance, payload);
 
   const signature = routeSignature(payload.line);
@@ -199,6 +212,7 @@ export default function (component) {
     recalc: root.querySelector('[data-role="recalc"]'),
     recenter: root.querySelector('[data-role="recenter"]'),
     mute: root.querySelector('[data-role="mute"]'),
+    rail: root.querySelector('[data-role="rail"]'),
     suggest: root.querySelector('[data-role="suggest"]'),
     suggestions: root.querySelector('[data-role="suggestions"]'),
     suggestionText: root.querySelector('[data-role="suggestion-text"]'),
@@ -292,6 +306,8 @@ export default function (component) {
       // Where the browser says we are, while the start field is carrying it. The
       // request sends its coordinates; typing in the field clears it.
       startFix: null,
+      // True once the camera has jumped to the start fix. One jump, not a follow.
+      startCentred: false,
       geoAsked: false,
       // The Suggestions panel: one id per island so the page can tell two
       // submissions apart, and a `seq` so this panel can match an answer to the
@@ -420,6 +436,10 @@ export default function (component) {
       instance.followCamera = false;
     });
 
+    // Zoom is what decides whether two incidents share a pixel, so the stack
+    // badges and combined cards are recomputed when the view settles.
+    map.on("moveend", () => refreshStacks(map, instance));
+
     map.on("error", (event) => {
       console.warn(
         "map error",
@@ -432,6 +452,9 @@ export default function (component) {
     // so the rail reads as muted from the first frame.
     paintMute(ui, instance);
     if (ui.recenter) ui.recenter.innerHTML = ICON_TARGET;
+    // The rail shows only what can be pressed: nothing at all until there is a
+    // position to recentre on (or a drive to mute).
+    paintRail(instance, ui);
 
     // Where we are, asked for as soon as the panel opens: the start of a trip is
     // nearly always the phone. Suggestions come from this device's own trip log.
@@ -469,13 +492,16 @@ export default function (component) {
     if (ui.recenter) {
       ui.recenter.addEventListener("click", () => {
         instance.followCamera = true;
-        if (instance.position) {
-          instance.map.easeTo({
-            center: [instance.position.lon, instance.position.lat],
-            zoom: 14,
-            duration: 500,
-          });
-        }
+        // Before a drive there is no watch position, only the start fix — and a
+        // recentre that does nothing after the driver panned away is the kind of
+        // dead control this rail was just cleaned of.
+        const target = instance.position || instance.startFix;
+        if (!target) return;
+        instance.map.easeTo({
+          center: [target.lon, target.lat],
+          zoom: 14,
+          duration: motionMs(500),
+        });
       });
     }
 

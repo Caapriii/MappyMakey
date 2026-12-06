@@ -13,6 +13,15 @@ MOBILE_SHELL_CSS = """
 /* The map is the app: the page is one thin bar above it, and the map takes the
    rest of the screen. Tight padding, no page background competing with the map. */
 .stMainBlockContainer { max-width: 430px; padding: 0.4rem 0.6rem 0.6rem; }
+/* ...except when the screen is a phone on its side, or a head unit. The cap above
+   exists so a *desktop window* shows the driver's layout; a 900 px landscape phone
+   then got a 430 px column with half its screen empty, which is the opposite of
+   "exactly the layout the driver gets". Keyed on height, because wide-and-short is
+   what a rotated phone looks like and wide-and-tall is a window. Measured: 900x430
+   now draws the map edge to edge. */
+@media (max-height: 520px) {
+  .stMainBlockContainer { max-width: 100%; padding: 0.2rem 0.4rem 0.4rem; }
+}
 [data-testid="stHeader"] { display: none; }
 [data-testid="stToolbar"] { display: none; }
 footer { display: none; }

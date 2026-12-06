@@ -246,17 +246,22 @@
   gap: 0.4rem;
 }
 
+/* Quieter than it was. A solid, 700-weight pill in the map's top corner outranked
+   the route it sits over — a feedback channel competing with the product. This is
+   a secondary button now: translucent, hairline border, same 48 px target, and the
+   panel it opens is unchanged (ADR 0021 still owns where it goes). */
 .mm-suggest__button {
   min-height: var(--mm-tap);
   padding: 0 0.95rem;
-  border: none;
+  border: 1px solid var(--mm-border);
   border-radius: var(--mm-radius-pill);
-  background: var(--mm-surface-solid);
-  color: var(--mm-text);
+  background: var(--mm-surface);
+  color: var(--mm-text-muted);
   font-size: var(--mm-font-body);
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
-  box-shadow: var(--mm-shadow-float);
+  box-shadow: none;
+  backdrop-filter: var(--mm-blur);
 }
 
 .mm-suggest__panel {
@@ -372,7 +377,9 @@
 }
 
 .mm-speed span {
-  font-size: 0.65rem;
+  /* 12 px, not 10.4: it is the unit next to the number, and a car mount is
+     further away than a desk. */
+  font-size: 0.75rem;
   color: var(--mm-text-dim);
 }
 
@@ -486,15 +493,62 @@
   background: var(--mm-warn-soft);
 }
 
-/* The driver's own position: unmistakable, and not a stop. */
+/* The driver's dot is the one marker that must never be mistaken for data. It
+   was a blue circle with a white ring — the same shape and the same colour family
+   as a congestion incident, which is the most common incident type, so at city
+   zoom the two overlapped and read as one marker with a double edge. It is an
+   arrow now: a different silhouette at a glance, and it can point where the phone
+   says the car is facing. */
 .mm-dot--me {
-  width: 20px;
-  height: 20px;
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   background: var(--mm-accent);
   border: 3px solid var(--mm-marker-ring);
   box-shadow:
     0 0 0 6px var(--mm-me-glow),
     0 2px 8px rgba(0, 0, 0, 0.6);
+}
+
+/* Rotated rather than redrawn: heading arrives with every fix, and a transform is
+   the one thing that can change thirty times a minute without touching the DOM. */
+.mm-me__arrow {
+  width: 15px;
+  height: 15px;
+  color: var(--mm-on-accent);
+  transform: rotate(var(--mm-heading, 0deg));
+  transition: transform 200ms ease;
+}
+
+.mm-me__arrow svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* "There is more than one here." Two incidents on one junction draw as two
+   circles on the same pixel, and the top one owns every tap — the lower one is
+   unreachable. The badge says the pile exists and the top dot's card lists it
+   (refreshStacks in map_layers.js). It is a 16 px counter, not body text. */
+.mm-dot[data-count]::before {
+  content: attr(data-count);
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  box-sizing: border-box;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 3px;
+  border-radius: var(--mm-radius-pill);
+  background: var(--mm-marker-ring);
+  color: var(--mm-map-bg);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 .mm-dot--me.is-live {
@@ -516,6 +570,20 @@
     box-shadow:
       0 0 0 0 transparent,
       0 2px 8px rgba(0, 0, 0, 0.6);
+  }
+}
+
+/* Motion is an affordance, not decoration. A driver who has asked the system for
+   less of it gets a still dot and instant state changes; the camera follows suit
+   in JS (motionMs in map_component.js), so nothing glides either. */
+@media (prefers-reduced-motion: reduce) {
+  .mm-dot--me.is-live {
+    animation: none;
+  }
+
+  .mm-dot,
+  .mm-me__arrow {
+    transition: none;
   }
 }
 
@@ -955,6 +1023,14 @@
 .maplibregl-popup-content hr {
   margin: 0.45rem 0;
   border: none;
+  border-top: 1px solid var(--mm-border-strong);
+}
+
+/* One entry per incident when a tap landed on a pile (refreshStacks). A rule
+   rather than <hr> because the HTML comes from Python, one card at a time. */
+.maplibregl-popup-content .mm-stack + .mm-stack {
+  margin-top: 0.55rem;
+  padding-top: 0.55rem;
   border-top: 1px solid var(--mm-border-strong);
 }
 

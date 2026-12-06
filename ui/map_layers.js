@@ -31,9 +31,16 @@ const INCIDENT_HIT_WIDTH = 30;
 let protocolReady = false;
 // Marker -> popup, so a marker removed by a replan takes its card with it.
 const POPUPS = new WeakMap();
+// Marker -> the card it was built with, so a stacked card can be taken back down
+// when the zoom separates its incidents again.
+const CARD_HTML = new WeakMap();
 // At most one card open at a time: tapping or hovering a second dot replaces
 // the first rather than stacking cards on top of each other.
 let activeCard = null;
+// How close two incident dots have to be, in pixels, before one tap has to serve
+// both. Slightly under the incident dot's own 48 px ring: at this distance the
+// rings overlap, so the top one owns every tap.
+const STACK_PX = 16;
 // The self-hosted extract covers South Africa (docs/tiles.md). Panning past its
 // edge used to fill the screen with the style's default grey, which reads as a
 // rendering bug; constraining the camera keeps the map where the data is.
@@ -164,6 +171,24 @@ function markerElement(kind, extra, color) {
   return element;
 }
 
+// The driver's own position, drawn as an arrow rather than a circle: a white-ringed
+// blue circle is exactly what a congestion incident looks like, and congestion is
+// the most common incident on a busy route. Inline SVG for the same reason the rail
+// uses it — no icon font, no second request.
+const ME_ARROW =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"' +
+  ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  '<path d="M12 20V5"/><path d="M5 12l7-7 7 7"/></svg>';
+
+function meElement() {
+  const element = markerElement("me", "is-live");
+  const arrow = document.createElement("div");
+  arrow.className = "mm-me__arrow";
+  arrow.innerHTML = ME_ARROW;
+  element.append(arrow);
+  return element;
+}
+
 function addPoint(map, position, kind, options) {
   const { html, extra, onTap, color, clickPopup = true } = options || {};
   const element = markerElement(kind, extra, color);
@@ -182,6 +207,7 @@ function addPoint(map, position, kind, options) {
     })
       .setHTML(html);
     POPUPS.set(marker, popup);
+    CARD_HTML.set(marker, html);
 
     // The card is positioned and opened here, deliberately, instead of via
     // marker.setPopup(). Two reasons, both verified in maplibre-gl 6.20:
@@ -482,6 +508,67 @@ function drawMarkers(map, instance, payload, onStopTap) {
       bucket.push(addPoint(map, station, "nearest", { html: station.html }));
     }
   });
+}
+
+// Which incident dots share a thumb's reach at this zoom. Two incidents on one
+// junction are two circles on the same pixel, and because markers paint in
+// insertion order the top one owns every tap — the lower one is not merely hard to
+// hit, it is unreachable. "The same pixel" is a property of the zoom, not of the
+// data, so this is recomputed when the view settles rather than baked at build time.
+function stackGroups(map, markers) {
+  const entries = markers.map((marker) => ({
+    marker,
+    point: map.project(marker.getLngLat()),
+  }));
+  const groups = [];
+  const seen = new Set();
+  for (const entry of entries) {
+    if (seen.has(entry)) continue;
+    const group = [entry];
+    seen.add(entry);
+    for (const other of entries) {
+      if (seen.has(other)) continue;
+      const dx = other.point.x - entry.point.x;
+      const dy = other.point.y - entry.point.y;
+      if (Math.hypot(dx, dy) <= STACK_PX) {
+        group.push(other);
+        seen.add(other);
+      }
+    }
+    groups.push(group);
+  }
+  return groups;
+}
+
+// The card a pile deserves: every incident in it. The driver aimed at a *place*,
+// not at one of the three things a vendor reported there.
+function stackedCard(group) {
+  const items = group
+    .map((entry) => `<div class="mm-stack">${CARD_HTML.get(entry.marker) || ""}</div>`)
+    .join("");
+  return `<strong>${group.length} incidents here</strong>${items}`;
+}
+
+// Badges for piles, and the combined card on top of each one. Called after a draw
+// and whenever the view settles, because zoom is what decides a pile.
+function refreshStacks(map, instance) {
+  const markers = (instance.markers && instance.markers.incidents) || [];
+  if (!map || !markers.length) return;
+  for (const group of stackGroups(map, markers)) {
+    for (const entry of group) {
+      const element = entry.marker.getElement();
+      if (group.length > 1) element.dataset.count = String(group.length);
+      else delete element.dataset.count;
+    }
+    // The last marker added is the one painted on top, so it is the one a tap
+    // reaches: it carries the list.
+    const top = group[group.length - 1];
+    const popup = POPUPS.get(top.marker);
+    if (!popup) continue;
+    popup.setHTML(
+      group.length > 1 ? stackedCard(group) : CARD_HTML.get(top.marker) || "",
+    );
+  }
 }
 
 function ensureProtocol() {

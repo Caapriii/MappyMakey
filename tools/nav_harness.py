@@ -84,7 +84,20 @@ def route():
                     (points[incident_at - 5][0], LON),
                     (points[incident_at + 35][0], LON),
                 ],
-            }
+            },
+            # A second report on the same junction, which is what a pile looks like:
+            # two dots on one pixel, and the top one owning every tap (ADR 0028).
+            # Same category on purpose, so the next-point pill still says "Closure
+            # in 33 km" and the existing checks keep their meaning.
+            {
+                "id": "incident-2",
+                "category": "closure",
+                "content": "Second closure report",
+                "lat": points[incident_at][0],
+                "lon": LON,
+                "tier": "exact",
+                "magnitude": 2,
+            },
         ],
         "distance_km": POINTS * STEP_DEG * 111.195,
         "duration_h": 0.9,
@@ -160,6 +173,19 @@ STUBS = """
     return card ? card.textContent.trim() : "";
   };
   window.__triggers = [];
+  // Every match, across shadow boundaries: the pile badge is a property of a set
+  // of dots, so a test has to see them all at once.
+  window.__qAll = (selector) => {
+    const found = [];
+    const walk = (root) => {
+      found.push(...root.querySelectorAll(selector));
+      for (const element of root.querySelectorAll("*")) {
+        if (element.shadowRoot) walk(element.shadowRoot);
+      }
+    };
+    walk(document);
+    return found;
+  };
   // The island is mounted in a shadow root (see page_html), exactly as Streamlit
   // mounts it, so a test that wants the HUD has to walk the boundaries too.
   window.__q = (selector) => {

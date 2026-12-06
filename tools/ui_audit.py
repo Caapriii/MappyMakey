@@ -199,6 +199,18 @@ SNAPSHOT = """() => {
     mode: sheet ? sheet.dataset.mode : null,
     rail: rail ? rect(rail) : null,
     credit: credit ? rect(credit) : null,
+    hud: (() => {
+      const element = q(".mm-hud");
+      if (!element || element.hidden) return null;
+      const box = rect(element);
+      return box.h > 0 ? box : null;
+    })(),
+    // Is the driver on the map at all, and does the driver's dot carry the arrow
+    // that keeps it from reading as one more congestion incident?
+    me: Boolean(q(".mm-dot--me")),
+    meArrow: Boolean(q(".mm-me__arrow")),
+    stacked: all.filter((element) => element.dataset && element.dataset.count)
+      .length,
     popupFont: popup ? getComputedStyle(popup).fontFamily : null,
     pageScroll: document.documentElement.scrollHeight - window.innerHeight,
     controls: controls,
@@ -223,6 +235,11 @@ def audit_state(page, name, check, out):
     check(f"{name}: one island, not a pile of them", snap["islands"], 1)
     check(f"{name}: the page does not scroll behind the map", snap["pageScroll"], 0)
     check(f"{name}: the panel is not left saying it is busy", snap["busy"], None)
+    if name.startswith("01"):
+        # The first screen should answer the first question: "Current location" in
+        # the field, and the dot it refers to on the map.
+        check(f"{name}: the map shows where you are", snap["me"], True)
+        check(f"{name}: with the arrow, not a congestion dot", snap["meArrow"], True)
 
     ours = [row for row in snap["controls"] if row["ours"] and not row["third"]]
     small = [row for row in ours if row["w"] < MIN_TAP or row["h"] < MIN_TAP]
@@ -264,6 +281,15 @@ def audit_state(page, name, check, out):
             or snap["credit"]["right"] <= snap["rail"]["x"],
             True,
         )
+        # The guidance column is top-anchored and the panel is bottom-anchored, so a
+        # short viewport is where they meet — and the panel paints above the HUD,
+        # which would hide the "then" line without anything looking broken.
+        if snap["hud"]:
+            check(
+                f"{name}: the guidance column is not under the panel",
+                snap["hud"]["bottom"] <= inside["y"],
+                True,
+            )
     return snap
 
 MIN_CONTRAST = {False: 4.5, True: 3.0}
@@ -307,6 +333,13 @@ def run(app, out_dir, executable=None, start=(-26.2041, 28.0473), destination="D
         page.wait_for_timeout(4000)
 
         audit_state(page, "01-plan", check, out)
+        # The tall-panel landscape case: 900x430 with the plan form open, where the
+        # HUD and a 62%-of-height panel have the least room to share.
+        page.set_viewport_size({"width": 900, "height": 430})
+        page.wait_for_timeout(2500)
+        audit_state(page, "02a-landscape-plan", check, out)
+        page.set_viewport_size({"width": 430, "height": 900})
+        page.wait_for_timeout(2000)
         # The vehicle settings live in the plan pane, so they are opened here: by
         # the trip they are hidden and there would be nothing to measure.
         page.click(".mm-plan__more > summary")
@@ -361,6 +394,13 @@ def run(app, out_dir, executable=None, start=(-26.2041, 28.0473), destination="D
         page.click('[data-role="start"]')
         page.wait_for_timeout(2500)
         audit_state(page, "06-driving", check, out)
+
+        # The one layout nobody has looked at: a phone on its side, or a tablet.
+        # The panel is capped at 62% of the *height* and the HUD spans the width, so
+        # this is exactly where they can be made to eat each other.
+        page.set_viewport_size({"width": 900, "height": 430})
+        page.wait_for_timeout(2500)
+        audit_state(page, "07-landscape", check, out)
         browser.close()
 
     failed = [row for row in results if not row[0]]

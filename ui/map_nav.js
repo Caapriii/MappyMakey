@@ -528,28 +528,68 @@ function requestRecalc(instance, ui, reason) {
   }, RECALC_TIMEOUT_MS);
 }
 
+// Where the driver is, as a marker. Two callers: the follow loop, with a heading
+// when the phone reports one, and the one-shot start fix that fills the form before
+// a route exists — a first visit should show where "Current location" is instead of
+// opening on the whole country with no trace of the phone.
+function placeMe(instance, position, heading) {
+  const map = instance.map;
+  if (!map) return null;
+  if (!instance.me) {
+    instance.me = new maplibregl.Marker({
+      element: meElement(),
+      anchor: "center",
+    })
+      .setLngLat([position.lon, position.lat])
+      .addTo(map);
+  } else {
+    instance.me.setLngLat([position.lon, position.lat]);
+  }
+  if (Number.isFinite(heading)) {
+    const element = instance.me.getElement();
+    if (element) element.style.setProperty("--mm-heading", `${heading}deg`);
+  }
+  return instance.me;
+}
+
+// The start fix, shown before there is a route. A jump rather than a glide: the
+// camera has nothing to move *from* (the map opens at the country), and an eased
+// fly-to is exactly the motion a reduced-motion driver asked not to see. It is also
+// one jump only — a driver who pans away is not dragged back, and once a route
+// exists applyFocus owns the camera, so this can never fight a fit of the trip.
+function showStart(instance, point) {
+  placeMe(instance, point);
+  const planned = (instance.coordinates || []).length > 1;
+  if (instance.startCentred || planned || instance.navigating) return;
+  instance.startCentred = true;
+  instance.map.jumpTo({ center: [point.lon, point.lat], zoom: 12 });
+}
+
+// The rail is driving chrome, so it says what it can do right now. Mute has nothing
+// to mute before guidance runs, and recentre needs somewhere to go: a button that
+// looks live and does nothing is worse than a button that is not there.
+function paintRail(instance, ui) {
+  if (!ui.rail) return;
+  const hasWhere = Boolean(instance.position || instance.startFix);
+  if (ui.mute) ui.mute.hidden = !instance.navigating;
+  if (ui.recenter) ui.recenter.hidden = !hasWhere;
+  ui.rail.hidden = !(instance.navigating || hasWhere);
+}
+
 function onFix(instance, ui, fix) {
   const position = { lat: fix.coords.latitude, lon: fix.coords.longitude };
   instance.position = position;
 
-  if (!instance.me) {
-    instance.me = new maplibregl.Marker({
-      element: markerElement("me", "is-live"),
-      anchor: "center",
-    })
-      .setLngLat([position.lon, position.lat])
-      .addTo(instance.map);
-  } else {
-    instance.me.setLngLat([position.lon, position.lat]);
-  }
+  placeMe(instance, position, fix.coords.heading);
 
   if (instance.followCamera) {
     instance.map.easeTo({
       center: [position.lon, position.lat],
       zoom: Math.max(instance.map.getZoom(), 13),
-      duration: 500,
+      duration: motionMs(500),
     });
   }
+  if (ui.recenter && ui.recenter.hidden) paintRail(instance, ui);
 
   // Progress first: arrival, the card and the sheet's stats all read it.
   trackPosition(instance, position);
@@ -570,10 +610,12 @@ function onFix(instance, ui, fix) {
 function updateSpeed(instance, ui, fix) {
   if (!ui.speed || !ui.speedValue) return;
   const metresPerSecond = fix && fix.coords ? fix.coords.speed : null;
-  const kmh = Number.isFinite(metresPerSecond)
-    ? Math.round(metresPerSecond * 3.6)
-    : 0;
-  const show = instance.navigating && kmh > 0;
+  // 0 km/h is a reading — the driver is stopped at a light — and hiding the box
+  // made the layout jump every time traffic stopped. A fix with *no* speed is not a
+  // reading at all, and that is the case worth hiding.
+  const known = Number.isFinite(metresPerSecond);
+  const kmh = known ? Math.round(metresPerSecond * 3.6) : 0;
+  const show = instance.navigating && known;
   ui.speed.hidden = !show;
   if (show) ui.speedValue.textContent = String(kmh);
 }
@@ -629,6 +671,7 @@ function startNavigation(instance, ui) {
     ui.start.textContent = "End";
     ui.start.dataset.active = "true";
   }
+  paintRail(instance, ui);
   setNav(ui, { instruction: "Waiting for GPS…" });
   setThen(ui, "");
   keepAwake(instance);
@@ -725,6 +768,9 @@ function stopNavigation(instance, ui) {
   // The trip's own rows come back, because the driver is planning again rather
   // than driving (drawSheet owns that rule).
   drawSheet(instance, ui, instance.payload || {});
+  // Guidance is over, so the mute button goes with it; recentre stays if there is
+  // still a position to go back to.
+  paintRail(instance, ui);
   if ("speechSynthesis" in window) window.speechSynthesis.cancel();
 }
 

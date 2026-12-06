@@ -94,10 +94,11 @@ _MAP_HTML = """
             <div class="mm-then" data-role="then" hidden></div>
         </div>
 
-        <div class="mm-rail">
+        <div class="mm-rail" data-role="rail">
             <button type="button" data-role="mute" aria-label="Mute voice guidance"
-                    aria-pressed="false"></button>
-            <button type="button" data-role="recenter" aria-label="Recentre on me"></button>
+                    aria-pressed="false" hidden></button>
+            <button type="button" data-role="recenter" aria-label="Recentre on me"
+                    hidden></button>
         </div>
 
         <!-- Suggestions: the way out of the app. Top left, and hidden while

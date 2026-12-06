@@ -29,7 +29,7 @@ function applySheetPadding(instance) {
       left: 0,
       right: 0,
     },
-    duration: 200,
+    duration: motionMs(200),
   });
 }
 
@@ -178,6 +178,11 @@ function requestStartFix(instance, ui) {
       }
       instance.startFix = point;
       if (ui.planStart) ui.planStart.value = LOCATION_LABEL;
+      // The first screen should answer the first question. "Current location" in a
+      // field with a map of Southern Africa behind it showed the driver nothing;
+      // the dot and one jump of the camera say where that is.
+      showStart(instance, point);
+      paintRail(instance, ui);
     },
     () => {
       if (ui.planStart && !instance.planDirty && !ui.planStart.value) {
