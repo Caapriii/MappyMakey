@@ -2,10 +2,13 @@
 
 The app reads its basemap straight from a PMTiles archive in the browser (no tile
 proxy, no key). By default it points at the public Protomaps mirror on Source
-Cooperative, which is fine for development — but Protomaps discourages hotlinking
-and it is somebody else's bucket. This is how to run your own.
+Cooperative, and that mirror is why a cold map load takes twelve seconds: every
+range request waits on a **~1.2 s** backend before a byte arrives (measured; see the
+table at the end). A local extract answers the same request in **2 ms**.
 
-## 1. Extract a region
+So: extract once, and the app prefers it automatically (ADR 0025).
+
+## 1. Extract a region — into `static/tiles/`
 
 Grab the CLI (single Go binary, no root needed):
 
@@ -19,37 +22,77 @@ tar xzf p.tgz && install -m 755 pmtiles ~/.local/bin/pmtiles
 Cut South Africa out of the planet build:
 
 ```bash
-mkdir -p var/tiles
+mkdir -p static/tiles
 pmtiles extract \
   https://data.source.coop/protomaps/openstreetmap/v4.pmtiles \
-  var/tiles/za.pmtiles \
+  static/tiles/za.pmtiles \
   --bbox=16.3,-35.0,33.0,-22.0 \
-  --maxzoom=13
+  --maxzoom=12
 ```
 
-Measured: **232 MB** for that bbox at `--maxzoom=13`, extracted in about 15 s on a
-decent line (the CLI range-reads only the chunks it needs). Each extra zoom level
-roughly doubles the file, so `--maxzoom=14` is ~2× — worth it for street-level
-labels, not necessary for a route overview.
+**`--maxzoom=12` is not a typo, and it is the number that matters.** Streamlit will
+not serve a static file larger than **200 MiB** — it answers `404 File is too large`
+(`MAX_APP_STATIC_FILE_SIZE`) — and this bbox at `--maxzoom=13` is 232 MiB:
 
-`var/` is gitignored, so the archive never lands in the repo.
+| extract | size | served by Streamlit? |
+|---|---|---|
+| SA, `--maxzoom=12` | 105 MiB | **yes** |
+| SA, `--maxzoom=13` | 232 MiB | no — 404, use step 3 |
 
-## 2. Serve it — Range is mandatory
+If you already have a z13 archive, cut a z12 from it **locally** — no download:
 
-PMTiles reads arbitrary byte ranges out of that one file. **`python -m http.server`
-does not implement Range**, so every tile request would return the whole 232 MB.
-Neither does Streamlit's static handler.
+```bash
+pmtiles extract var/tiles/za.pmtiles static/tiles/za.pmtiles --maxzoom=12
+```
 
-Development, no dependencies:
+That reads the local file at ~950 MB/s and finished in **0.18 s** here. `var/` and
+`static/tiles/` are both gitignored, so no archive ever lands in the repo.
+
+## 2. Streamlit serves it — Range and all
+
+Nothing to run. With `static/tiles/za.pmtiles` in place the app points at it
+automatically (`map_view.tiles_config`), same-origin, root-relative:
+
+```
+pmtiles:///app/static/tiles/za.pmtiles
+```
+
+Root-relative is the whole trick for phones: the URL resolves against whatever origin
+served the page, so the tunnel that already carries the app carries the tiles too —
+no second hostname, no CORS, no mixed content.
+
+Verify it is really answering partial content:
+
+```bash
+curl -sI -r 0-1023 http://127.0.0.1:8501/app/static/tiles/za.pmtiles \
+  | grep -iE 'accept-ranges|content-range'
+```
+
+```
+accept-ranges: bytes
+content-range: bytes 0-1023/110616891
+```
+
+If that returns `404`, check the size (step 1) before anything else — that is the
+single failure mode worth ruling out first.
+
+## 3. When you need the bigger archive, or a separate host
+
+`tools/serve_tiles.py` is a range-capable server for the cases Streamlit cannot
+cover: an archive over the 200 MiB cap, a z13 extract for street-level detail, or
+tiles deliberately outside the app's static root.
 
 ```bash
 python tools/serve_tiles.py --root var/tiles --port 8085
+MAPPYMAKEY_TILES_URL=http://127.0.0.1:8085/za.pmtiles streamlit run app.py
 ```
 
-That server exists only for this: single-range `GET`/`HEAD`, `ETag`,
-`Content-Range`, CORS, and a path-traversal guard. It has no TLS and no auth.
+It serves single-range `GET`/`HEAD` with `ETag`, `Content-Range`, CORS and a
+path-traversal guard, and nothing else — no TLS, no auth. `python -m http.server` is
+not a substitute: it ignores `Range`, so every tile request would return the whole
+file.
 
-Production, plain Caddy (Range works out of the box):
+For production, Caddy (Range and TLS out of the box):
 
 ```caddy
 tiles.example.com {
@@ -61,28 +104,26 @@ tiles.example.com {
 }
 ```
 
-## 3. Point the app at it
+## 4. Which one wins
 
-```bash
-MAPPYMAKEY_TILES_URL=http://127.0.0.1:8085/za.pmtiles
-```
+`map_view.tiles_config()`, in order:
 
-The value is normalised to a `pmtiles://` URL by `map_view.tiles_config()` and
-shipped to the island in the payload, so no JavaScript change is needed. Leaving
-the variable unset keeps the public mirror.
+1. `MAPPYMAKEY_TILES_URL`, if set — any URL or path, normalised to a `pmtiles://` URL.
+2. `static/tiles/za.pmtiles`, if it exists **and** is under 200 MiB. No configuration.
+3. The public mirror.
 
-**On a phone the URL must be reachable from the phone and served over HTTPS** — a
-plain `http://127.0.0.1:8085` resolves to the phone's own loopback, and an
-`https://` page will block a `http://` subresource as mixed content. Put the tile
-host behind the same kind of tunnel or TLS terminator as the app.
+## Measured, on this machine
 
-## Verify
+Map ready means the island's MapLibre instance fired `load`; same browser, same
+build, only the tileset differing:
 
-```bash
-curl -sI http://127.0.0.1:8085/za.pmtiles | grep -i accept-ranges   # bytes
-curl -s -r 0-1023 -o /dev/null -w '%{http_code}\n' \
-  http://127.0.0.1:8085/za.pmtiles                                  # 206
-```
+| tileset | cold | warm | slowest tile request |
+|---|---|---|---|
+| Source Cooperative mirror | 12.2 s | 2.3 s | **4.4 s**, and four more over 3 s |
+| `static/tiles/za.pmtiles` (z12) | **5.2 s** | **1.1 s** | 52 ms |
 
-If that returns `200` instead of `206`, the server is ignoring Range and the map
-will be unusably slow — that is the single failure mode worth checking first.
+The CDN also sends `cache-control: no-cache`, so even a warm load revalidates every
+range. What is left after self-hosting is not the basemap: it is MapLibre's own
+init, Streamlit's bootstrap, and — the one remaining remote dependency — the style's
+glyph and sprite endpoint (`dark.json`, `dark.png` from the Protomaps host, ~320 ms
+cold). Self-hosting those is a separate job; the basemap itself is now ours.

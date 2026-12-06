@@ -6,7 +6,15 @@ The handler itself is thin; the part that breaks bit-range serving is
 
 import pytest
 
-from map_view import DEFAULT_TILES, TILES_ENV, tiles_config
+from map_view import (
+    DEFAULT_TILES,
+    LOCAL_TILES_NAME,
+    LOCAL_TILES_URL,
+    MAX_STATIC_BYTES,
+    TILES_ENV,
+    local_tiles_available,
+    tiles_config,
+)
 from tools.serve_tiles import parse_range
 
 
@@ -43,13 +51,61 @@ def test_unsatisfiable_or_malformed_ranges_raise(header):
         parse_range(header, 1000)
 
 
-def test_tiles_config_defaults_to_the_public_mirror(monkeypatch):
+def test_tiles_config_defaults_to_the_public_mirror_without_an_archive(
+    monkeypatch, tmp_path
+):
     monkeypatch.delenv(TILES_ENV, raising=False)
 
-    config = tiles_config()
+    # An empty directory: no local archive, so the mirror is the only option.
+    config = tiles_config(local_dir=tmp_path)
 
     assert config["url"] == f"pmtiles://{DEFAULT_TILES}"
     assert config["self_hosted"] is False
+
+
+def test_a_local_archive_is_used_without_being_asked(monkeypatch, tmp_path):
+    """The fast path is the default, because the slow one is somebody else's CDN."""
+    monkeypatch.delenv(TILES_ENV, raising=False)
+    (tmp_path / LOCAL_TILES_NAME).write_bytes(b"pmtiles" + b"\0" * 1024)
+
+    config = tiles_config(local_dir=tmp_path)
+
+    # Same origin and root-relative: the phone resolves it against the app, so no
+    # second tunnel route is needed (ADR 0025).
+    assert config["url"] == f"pmtiles://{LOCAL_TILES_URL}"
+    assert config["url"] == "pmtiles:///app/static/tiles/za.pmtiles"
+    assert config["self_hosted"] is True
+
+
+def test_an_archive_too_large_for_streamlit_is_not_chosen(monkeypatch, tmp_path):
+    """Streamlit answers 404 past MAX_APP_STATIC_FILE_SIZE, so size is a criterion."""
+    monkeypatch.delenv(TILES_ENV, raising=False)
+    oversized = tmp_path / LOCAL_TILES_NAME
+    oversized.write_bytes(b"")
+    with oversized.open("r+b") as handle:
+        handle.truncate(MAX_STATIC_BYTES + 1)
+
+    config = tiles_config(local_dir=tmp_path)
+
+    assert config["url"] == f"pmtiles://{DEFAULT_TILES}"
+    assert config["self_hosted"] is False
+
+
+def test_the_environment_beats_the_local_archive(monkeypatch, tmp_path):
+    (tmp_path / LOCAL_TILES_NAME).write_bytes(b"local")
+    monkeypatch.setenv(TILES_ENV, "http://127.0.0.1:8085/za.pmtiles")
+
+    config = tiles_config(local_dir=tmp_path)
+
+    assert config["url"] == "pmtiles://http://127.0.0.1:8085/za.pmtiles"
+    assert config["self_hosted"] is True
+
+
+def test_local_tiles_available_checks_presence_and_size(tmp_path):
+    assert local_tiles_available(tmp_path) is False
+
+    (tmp_path / LOCAL_TILES_NAME).write_bytes(b"x")
+    assert local_tiles_available(tmp_path) is True
 
 
 def test_tiles_config_accepts_a_self_hosted_url(monkeypatch):

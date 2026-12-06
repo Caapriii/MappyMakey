@@ -5,10 +5,15 @@ PMTiles reads arbitrary byte ranges out of one large file. Python's stdlib
 served with ``python -m http.server`` — every tile request would come back as
 the whole 232 MB file. This is the smallest correct thing that can.
 
+Streamlit will also serve the archive itself, with Range, if it sits under
+``static/tiles/`` — which is the default setup, and the only one that works on a
+phone without a second tunnel (ADR 0025). This server is for the other cases: a
+separate host, a production-style split, or tiles kept out of the app's static root.
+
 Not for production: no TLS, no auth, one range per request, no compression.
 Use Caddy or nginx there (see ``docs/tiles.md``).
 
-    python tools/serve_tiles.py --root var/tiles --port 8085
+    python tools/serve_tiles.py --root static/tiles --port 8085
 """
 
 import argparse
@@ -175,7 +180,9 @@ def serve(root, host="127.0.0.1", port=8085):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", default="var/tiles", help="directory to serve")
+    parser.add_argument(
+        "--root", default="static/tiles", help="directory to serve"
+    )
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8085)
     args = parser.parse_args(argv)

@@ -52,6 +52,12 @@ streamlit run app.py               # http://127.0.0.1:8501
 **Requires Python 3.14 and Streamlit 1.67+** (the map uses `st.components.v2`, which is new).
 That is exactly what CI runs and what the pinned `requirements.txt` was verified against.
 
+**Basemap:** if `static/tiles/za.pmtiles` exists, the app serves it itself — same origin,
+Range answered from disk in ~2 ms, and a phone needs no extra route (**ADR 0025**). Without
+it you get the public Protomaps mirror, whose CDN takes ~1.2 s per range request: a cold
+map load measured **12 s** against the mirror and **5 s** from disk. One `pmtiles extract`
+is all it takes (`docs/tiles.md`, and mind the 200 MiB size Streamlit will serve).
+
 ### Install it on a phone
 
 The app is installable (**ADR 0023**), and `http://127.0.0.1:8501` counts as a secure
@@ -241,6 +247,7 @@ Decisions are recorded as ADRs, including the ones that *failed* verification.
 | [0022](docs/adr/0022-what-the-driver-needs.md) | The settings sit above the plan button, the panel's planning paperwork leaves while driving, and the next stop or incident is named under the turn card |
 | [0023](docs/adr/0023-installable-now.md) | Installable without a service worker: manifest, icons and head tags injected by the island, gated on Chrome's own `Page.getInstallabilityErrors` |
 | [0024](docs/adr/0024-the-proxy-a-worker-needs.md) | *(proposed, not built)* The proxy that would let a service worker own `/` — the install prompt and an offline fallback page, and why that is not worth a hop yet |
+| [0025](docs/adr/0025-the-basemap-is-ours.md) | The basemap comes from our own origin: Streamlit serves PMTiles with Range, so a local extract cut a 12 s cold load to 5 s — and the CDN's 1.2 s per-range floor is why |
 
 ---
 
@@ -381,13 +388,13 @@ incident_text.py   what the feed says: tiers, categories, and the prose parsing
 incident_merge.py  two feeds describing one closure: the merge rules
 core/              provider boundary + usage accounting + the pooled transport
                    (http.py) and the bounded fan-out (parallel.py)
-tools/             live-API spikes, the dev PMTiles server, the follow-loop harness
-                   (nav_harness.py) + its browser assertions (nav_check.py), the visible dev
-                   browser (dev_browser.sh), vendoring (vendor_ui.py), node (node.sh),
-                   the suggestion inbox reader (suggestions.py), icon rendering
-                   (make_icons.py), the installability check (pwa_check.py), and
-                   the plan's phase timer (plan_timing.py)
-tests/             400 tests + 50 JS (node)
+tools/             live-API spikes, the dev PMTiles server (serve_tiles.py) and the
+                   follow-loop harness (nav_harness.py) + its browser assertions
+                   (nav_check.py), the visible dev browser (dev_browser.sh), vendoring
+                   (vendor_ui.py), node (node.sh), the suggestion inbox reader
+                   (suggestions.py), icon rendering (make_icons.py), the installability
+                   check (pwa_check.py), and the plan's phase timer (plan_timing.py)
+tests/             404 tests + 50 JS (node)
 docs/adr/          decision records, including failed verifications
 docs/payload.md    the Python↔island contract: fields, triggers, invariants
 docs/tiles.md      how to extract and serve your own basemap
