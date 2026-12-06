@@ -15,9 +15,11 @@ import alternatives
 import fuel_planner
 import geo
 import incidents
+import incident_merge
 import routing
 import trip_data
-from incidents import place_incidents, recent_incidents
+from incident_text import recent_incidents
+from incidents import place_incidents
 from shell import bump_route_revision, clear_stop_selection
 from station_view import unreachable_point_message
 
@@ -63,7 +65,7 @@ def placed_incidents(route, groups):
         except Exception:
             # One source failing to place must not lose the other's incidents.
             route["incidents_error"] = "Live incidents could not be placed."
-    return incidents.merge_incidents(placed)
+    return incident_merge.merge_incidents(placed)
 
 
 def with_live_incidents(route, start, end, show, avoid, waypoints=()):

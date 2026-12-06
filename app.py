@@ -16,7 +16,7 @@ import streamlit as st
 import plan_inputs
 import sheet_model
 from incident_view import incident_color, incident_popup_html
-from incidents import TIER_EXACT
+from incident_text import TIER_EXACT
 from map_payload import build_payload
 from map_view import render_map
 from shell import inject_shell_css, install_session_defaults

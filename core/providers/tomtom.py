@@ -16,7 +16,7 @@ import os
 
 import requests
 
-from incidents import BLOCKING_CATEGORIES
+from incident_text import BLOCKING_CATEGORIES
 from .. import http
 from .. import parallel
 from .base import ProviderUnavailable, timed

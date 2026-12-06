@@ -25,22 +25,24 @@ from fuel_planner import plan_fuel_stops
 from geo import cumulative_km, haversine_km, nearest_route_position
 from station_details import get_fuel_station_details
 from stations import stations_along_route
-from incidents import (
+from incident_text import (
     BLOCKING_CATEGORIES,
-    INCIDENT_AVOID_PASSES,
     KNOWN_CATEGORIES,
     TIER_CORRIDOR,
     TIER_EXACT,
     TIER_LANDMARK,
     TIER_REGION,
+    normalize_item,
+    recent_incidents,
+)
+from incidents import (
+    INCIDENT_AVOID_PASSES,
     avoid_blockages,
     avoid_polygons,
     detour_budget_km,
     fetch_incidents,
     incidents_near_route,
-    normalize_item,
     place_incidents,
-    recent_incidents,
     resolve_landmarks,
     snap_corridor,
 )

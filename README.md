@@ -325,8 +325,10 @@ trip_planning.py   plan pipeline, source merge, live detour, off-route recalcula
 trip_data.py       the st.cache_data wrappers — one place where every TTL lives
 map_payload.py     pure payload builders — geometry, bounds, manoeuvre table (unit-tested)
 map_view.py        mounts the MapLibre island
-ui/                map_component.js + map_component.css (the island), map_math.js (pure,
-                   node-tested), tests/ (node:test)
+ui/                the island, composed in this order by map_view.ISLAND_JS:
+                   map_math.js (pure, node-tested), map_layers.js (style, sources,
+                   layers, markers), map_sheet.js (snaps, drag, the plan pane),
+                   map_nav.js (the follow loop), map_component.js (the mount)
 static/vendor/     the island's libraries, committed and pinned (ADR 0018); regenerate with
                    tools/vendor_ui.py, verified by `--check` in CI
 routing.py         geocoding and directions (OpenRouteService)
@@ -335,7 +337,9 @@ stations.py        station model + Geoapify search along a corridor / near a poi
 station_details.py what a station has: fuel grades, toilets, nearby amenities
 fuel_planner.py    the fuel-stop algorithm and its failure budget
 alternatives.py    nearby-station search, stop replacement, recalculation
-incidents.py       live incident feed, placement on the route, avoidance, merge
+incidents.py       live incident feed, placement on the route, avoidance
+incident_text.py   what the feed says: tiers, categories, and the prose parsing
+incident_merge.py  two feeds describing one closure: the merge rules
 core/              provider boundary + usage accounting + the pooled transport
                    (http.py) and the bounded fan-out (parallel.py)
 tools/             live-API spikes, the dev PMTiles server, the follow-loop harness

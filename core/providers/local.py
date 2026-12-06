@@ -1,7 +1,7 @@
 """The local incident feed, kept as a supplementary traffic source (ADR 0005).
 
 Commercial feeds lag on protests, taxi blockades and informal closures; this
-one is community-sourced and flagged as such by `incidents.normalize_item`.
+one is community-sourced and flagged as such by `incident_text.normalize_item`.
 """
 
 from incidents import fetch_incidents

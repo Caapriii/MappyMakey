@@ -7,6 +7,7 @@ import pytest
 import requests
 
 import incidents
+import incident_text
 
 
 def _raw(**overrides):
@@ -32,28 +33,28 @@ def _incident(category, tier, lat=-26.0, lon=28.0):
         "tier": tier,
         "lat": lat,
         "lon": lon,
-        "approx": tier != incidents.TIER_EXACT,
+        "approx": tier != incident_text.TIER_EXACT,
     }
 
 
 def test_normalize_keeps_supplied_coordinates():
-    item = incidents.normalize_item(_raw(latitude=-26.2, longitude=28.07))
+    item = incident_text.normalize_item(_raw(latitude=-26.2, longitude=28.07))
 
-    assert item["tier"] == incidents.TIER_EXACT
+    assert item["tier"] == incident_text.TIER_EXACT
     assert (item["lat"], item["lon"]) == (-26.2, 28.07)
     assert item["approx"] is False
     assert "mediaUrl" not in item
 
 
 def test_out_of_bounds_coordinates_fall_back_to_text_tiers():
-    item = incidents.normalize_item(_raw(latitude=48.85, longitude=2.35))
+    item = incident_text.normalize_item(_raw(latitude=48.85, longitude=2.35))
 
     assert item["lat"] is None
-    assert item["tier"] != incidents.TIER_EXACT
+    assert item["tier"] != incident_text.TIER_EXACT
 
 
 def test_highway_only_ramp_is_corridor():
-    item = incidents.normalize_item(
+    item = incident_text.normalize_item(
         _raw(
             roadwayName="N3 (Eastern Bypass)",
             location="N3 (Eastern Bypass) \u2022 Northbound \u2022 Ramp to N1/M1",
@@ -62,11 +63,11 @@ def test_highway_only_ramp_is_corridor():
     )
 
     assert item["landmark"] is None
-    assert item["tier"] == incidents.TIER_CORRIDOR
+    assert item["tier"] == incident_text.TIER_CORRIDOR
 
 
 def test_named_ramp_is_landmark():
-    item = incidents.normalize_item(
+    item = incident_text.normalize_item(
         _raw(
             roadwayName="N2",
             location="N2 \u2022 Eastbound \u2022 Ramp to John Tallant Rd (M3)",
@@ -74,12 +75,12 @@ def test_named_ramp_is_landmark():
         )
     )
 
-    assert item["tier"] == incidents.TIER_LANDMARK
+    assert item["tier"] == incident_text.TIER_LANDMARK
     assert "John Tallant Rd" in item["landmark"]
 
 
 def test_named_cross_street_in_content_is_landmark():
-    item = incidents.normalize_item(
+    item = incident_text.normalize_item(
         _raw(
             roadwayName="Active Road Corridor",
             location="Reported Location",
@@ -87,12 +88,12 @@ def test_named_cross_street_in_content_is_landmark():
         )
     )
 
-    assert item["tier"] == incidents.TIER_LANDMARK
+    assert item["tier"] == incident_text.TIER_LANDMARK
     assert item["landmark"] == "Garsfontein Rd"
 
 
 def test_before_place_in_content_is_landmark():
-    item = incidents.normalize_item(
+    item = incident_text.normalize_item(
         _raw(
             category="fatal_crash",
             roadwayName="Active Road Corridor",
@@ -101,12 +102,12 @@ def test_before_place_in_content_is_landmark():
         )
     )
 
-    assert item["tier"] == incidents.TIER_LANDMARK
+    assert item["tier"] == incident_text.TIER_LANDMARK
     assert item["landmark"] == "Osborn"
 
 
 def test_resolve_landmarks_fills_coordinates():
-    item = incidents.normalize_item(
+    item = incident_text.normalize_item(
         _raw(location="N2 \u2022 Eastbound \u2022 Ramp to John Tallant Rd (M3)")
     )
     calls = []
@@ -124,21 +125,21 @@ def test_resolve_landmarks_fills_coordinates():
 
 
 def test_resolve_landmarks_downgrades_when_not_found():
-    item = incidents.normalize_item(
+    item = incident_text.normalize_item(
         _raw(location="N2 \u2022 Eastbound \u2022 Ramp to John Tallant Rd (M3)")
     )
 
     incidents.resolve_landmarks([item], geocoder=lambda query: None)
 
-    assert item["tier"] == incidents.TIER_CORRIDOR
+    assert item["tier"] == incident_text.TIER_CORRIDOR
     assert item["lat"] is None
 
 
 def test_avoid_polygons_only_for_blockages():
     items = [
-        _incident("closure", incidents.TIER_EXACT),
-        _incident("hazard", incidents.TIER_EXACT),
-        _incident("crash", incidents.TIER_EXACT),
+        _incident("closure", incident_text.TIER_EXACT),
+        _incident("hazard", incident_text.TIER_EXACT),
+        _incident("crash", incident_text.TIER_EXACT),
     ]
 
     polygons = incidents.avoid_polygons(items)
@@ -149,7 +150,7 @@ def test_avoid_polygons_only_for_blockages():
 
 def test_cleared_crash_keeps_its_category_but_stops_blocking():
     """The live feed marks a reopened crash with a tick, not a new category."""
-    item = incidents.normalize_item(
+    item = incident_text.normalize_item(
         _raw(
             category="crash",
             latitude=-26.1,
@@ -162,7 +163,7 @@ def test_cleared_crash_keeps_its_category_but_stops_blocking():
     )
 
     assert item["category"] == "crash"
-    assert item["tier"] == incidents.TIER_EXACT
+    assert item["tier"] == incident_text.TIER_EXACT
     assert item["cleared"] is True
     assert item["blocking"] is False
     assert incidents.avoid_polygons([item]) is None
@@ -170,7 +171,7 @@ def test_cleared_crash_keeps_its_category_but_stops_blocking():
 
 def test_unverified_user_post_never_forces_a_detour():
     """A community "protest" post carries coordinates but no confirmation."""
-    item = incidents.normalize_item(
+    item = incident_text.normalize_item(
         _raw(
             category="protest",
             roadwayName="Heidelberg Road",
@@ -191,7 +192,7 @@ def test_unverified_user_post_never_forces_a_detour():
 
 
 def test_verified_feed_crash_still_forces_a_detour():
-    item = incidents.normalize_item(
+    item = incident_text.normalize_item(
         _raw(
             category="accident",
             latitude=-26.1,
@@ -220,7 +221,7 @@ def test_shoulder_closures_stay_informational():
         ),
         ("hazard", "Stationary Vehicle on N1 Northbound at Allandale Rd.Shoulder closed."),
     ):
-        item = incidents.normalize_item(
+        item = incident_text.normalize_item(
             _raw(category=category, latitude=-26.1, longitude=28.1, content=content)
         )
         assert item["blocking"] is False, content
@@ -228,8 +229,8 @@ def test_shoulder_closures_stay_informational():
 
 def test_landmark_positions_only_avoid_closures():
     items = [
-        _incident("crash", incidents.TIER_LANDMARK),
-        _incident("closure", incidents.TIER_LANDMARK),
+        _incident("crash", incident_text.TIER_LANDMARK),
+        _incident("closure", incident_text.TIER_LANDMARK),
     ]
 
     polygons = incidents.avoid_polygons(items)
@@ -239,8 +240,8 @@ def test_landmark_positions_only_avoid_closures():
 
 def test_corridor_and_region_never_avoid():
     items = [
-        _incident("closure", incidents.TIER_CORRIDOR),
-        _incident("closure", incidents.TIER_REGION),
+        _incident("closure", incident_text.TIER_CORRIDOR),
+        _incident("closure", incident_text.TIER_REGION),
     ]
 
     assert incidents.avoid_polygons(items) is None
@@ -248,7 +249,7 @@ def test_corridor_and_region_never_avoid():
 
 def test_snap_corridor_places_highway_item_on_matching_step():
     item = {
-        "tier": incidents.TIER_CORRIDOR,
+        "tier": incident_text.TIER_CORRIDOR,
         "road": "N1",
         "content": "",
         "lat": None,
@@ -266,7 +267,7 @@ def test_snap_corridor_places_highway_item_on_matching_step():
 
 def test_snap_corridor_leaves_unmatched_item_unplaced():
     item = {
-        "tier": incidents.TIER_CORRIDOR,
+        "tier": incident_text.TIER_CORRIDOR,
         "road": "R21",
         "content": "",
         "lat": None,
@@ -283,9 +284,9 @@ def test_snap_corridor_leaves_unmatched_item_unplaced():
 
 def test_incidents_near_route_drops_far_points():
     route = [(-26.0, 28.0)]
-    near = {"lat": -26.05, "lon": 28.0, "tier": incidents.TIER_EXACT}
-    far = {"lat": -30.0, "lon": 28.0, "tier": incidents.TIER_EXACT}
-    corridor = {"lat": None, "lon": None, "tier": incidents.TIER_CORRIDOR}
+    near = {"lat": -26.05, "lon": 28.0, "tier": incident_text.TIER_EXACT}
+    far = {"lat": -30.0, "lon": 28.0, "tier": incident_text.TIER_EXACT}
+    corridor = {"lat": None, "lon": None, "tier": incident_text.TIER_CORRIDOR}
 
     kept = incidents.incidents_near_route([near, far, corridor], route, 10)
 
@@ -299,7 +300,7 @@ def test_recent_incidents_filters_old_entries():
     fresh = {"timestamp": "2026-12-01T17:30:00Z"}
     stale = {"timestamp": "2026-12-01T10:00:00Z"}
 
-    kept = incidents.recent_incidents([fresh, stale], minutes=120, now=now)
+    kept = incident_text.recent_incidents([fresh, stale], minutes=120, now=now)
 
     assert fresh in kept
     assert stale not in kept
@@ -317,7 +318,7 @@ def test_fetch_incidents_reads_feed_key(mock_get):
     items = incidents.fetch_incidents()
 
     assert [item["id"] for item in items] == ["a"]
-    assert items[0]["tier"] == incidents.TIER_EXACT
+    assert items[0]["tier"] == incident_text.TIER_EXACT
 
 
 @patch("core.http.get")
@@ -357,19 +358,19 @@ def test_live_category_vocabulary_is_covered():
         "closure": 1,
     }
 
-    assert set(observed) <= incidents.KNOWN_CATEGORIES
-    assert not (incidents.BLOCKING_CATEGORIES & incidents.INFORMATIONAL_CATEGORIES)
+    assert set(observed) <= incident_text.KNOWN_CATEGORIES
+    assert not (incident_text.BLOCKING_CATEGORIES & incident_text.INFORMATIONAL_CATEGORIES)
     for category in observed:
-        item = incidents.normalize_item(
+        item = incident_text.normalize_item(
             _raw(category=category, latitude=-26.1, longitude=28.1)
         )
         assert item["blocking"] is (
-            category in incidents.BLOCKING_CATEGORIES
+            category in incident_text.BLOCKING_CATEGORIES
         ), category
 
 
 def test_unknown_category_stays_informational():
-    item = incidents.normalize_item(
+    item = incident_text.normalize_item(
         _raw(category="meteor strike", latitude=-26.1, longitude=28.1)
     )
 
@@ -378,13 +379,13 @@ def test_unknown_category_stays_informational():
 
 
 def test_itraffic_timestamps_are_read_as_south_african_time():
-    parsed = incidents._parse_timestamp("1/12/26, 18:53")
+    parsed = incident_text._parse_timestamp("1/12/26, 18:53")
 
     assert parsed == datetime(2026, 12, 1, 16, 53, tzinfo=timezone.utc)
 
 
 def test_iso_timestamps_still_parse_with_milliseconds():
-    parsed = incidents._parse_timestamp("2026-12-01T06:27:33.829Z")
+    parsed = incident_text._parse_timestamp("2026-12-01T06:27:33.829Z")
 
     assert parsed == datetime(2026, 12, 1, 6, 27, 33, 829000, tzinfo=timezone.utc)
 
@@ -410,10 +411,10 @@ def test_detour_budget_scales_with_the_trip_and_stays_capped():
 
 
 def test_place_incidents_keeps_only_drawable_items():
-    placed = _incident("crash", incidents.TIER_EXACT, lat=-26.0, lon=28.0)
+    placed = _incident("crash", incident_text.TIER_EXACT, lat=-26.0, lon=28.0)
     unplaced = {
         "category": "crash",
-        "tier": incidents.TIER_CORRIDOR,
+        "tier": incident_text.TIER_CORRIDOR,
         "lat": None,
         "lon": None,
         "approx": False,
@@ -430,7 +431,7 @@ def test_place_incidents_keeps_only_drawable_items():
 
 
 def test_avoid_blockages_takes_a_detour_inside_the_budget():
-    blocker = _incident("closure", incidents.TIER_EXACT, lat=-26.0, lon=28.05)
+    blocker = _incident("closure", incident_text.TIER_EXACT, lat=-26.0, lon=28.05)
     plain = _detour(_corridor(-26.0), 20.0)
     detour = _detour(_corridor(-26.2), 24.0, 3.3)
 
@@ -451,7 +452,7 @@ def test_avoid_blockages_takes_a_detour_inside_the_budget():
 
 
 def test_avoid_blockages_keeps_the_direct_route_when_the_detour_is_expensive():
-    blocker = _incident("closure", incidents.TIER_EXACT, lat=-26.0, lon=28.05)
+    blocker = _incident("closure", incident_text.TIER_EXACT, lat=-26.0, lon=28.05)
     plain = _detour(_corridor(-26.0), 20.0)
     far = _detour(_corridor(-27.5), 60.0, 5.0)
 
@@ -462,7 +463,7 @@ def test_avoid_blockages_keeps_the_direct_route_when_the_detour_is_expensive():
     )
 
     assert route is plain
-    assert [item["tier"] for item in placed] == [incidents.TIER_EXACT]
+    assert [item["tier"] for item in placed] == [incident_text.TIER_EXACT]
     assert result["skipped_extra_km"] == pytest.approx(40.0)
     assert result["extra_km"] == 0.0
     assert result["blockages_after"] == 1
@@ -471,8 +472,8 @@ def test_avoid_blockages_keeps_the_direct_route_when_the_detour_is_expensive():
 
 def test_avoid_blockages_rechecks_the_detour_for_new_blockages():
     """A detour opens new road, so blockages there have to be avoided too."""
-    first = _incident("closure", incidents.TIER_EXACT, lat=-26.0, lon=28.0)
-    second = _incident("crash", incidents.TIER_EXACT, lat=-26.0, lon=28.1)
+    first = _incident("closure", incident_text.TIER_EXACT, lat=-26.0, lon=28.0)
+    second = _incident("crash", incident_text.TIER_EXACT, lat=-26.0, lon=28.1)
     plain = _detour(_corridor(-26.0), 20.0)
     # Clears `first` but still runs through `second`: one more pass to try.
     hop_one = _detour(_corridor(-26.0, lon=28.09), 23.0, 3.1)
@@ -500,8 +501,8 @@ def test_avoid_blockages_rechecks_the_detour_for_new_blockages():
 
 def test_avoid_blockages_refuses_a_detour_that_clears_nothing():
     """The live feed showed a detour trading 3 closures for 4: refuse it."""
-    first = _incident("closure", incidents.TIER_EXACT, lat=-26.0, lon=28.05)
-    second = _incident("crash", incidents.TIER_EXACT, lat=-26.2, lon=28.05)
+    first = _incident("closure", incident_text.TIER_EXACT, lat=-26.0, lon=28.05)
+    second = _incident("crash", incident_text.TIER_EXACT, lat=-26.2, lon=28.05)
     plain = _detour(_corridor(-26.0), 20.0)
     swap = _detour(_corridor(-26.2), 24.0, 3.3)  # one cleared, one picked up
 
@@ -518,7 +519,7 @@ def test_avoid_blockages_refuses_a_detour_that_clears_nothing():
 
 
 def test_avoid_blockages_never_retries_the_same_detour():
-    blocker = _incident("closure", incidents.TIER_EXACT, lat=-26.0, lon=28.05)
+    blocker = _incident("closure", incident_text.TIER_EXACT, lat=-26.0, lon=28.05)
     plain = _detour(_corridor(-26.0), 20.0)
     stubborn = _detour(_corridor(-26.0), 20.0, 2.9)  # same road, same closure
     calls = []
@@ -535,7 +536,7 @@ def test_avoid_blockages_never_retries_the_same_detour():
 
 
 def test_avoid_blockages_keeps_the_route_when_the_provider_refuses():
-    blocker = _incident("closure", incidents.TIER_EXACT, lat=-26.0, lon=28.05)
+    blocker = _incident("closure", incident_text.TIER_EXACT, lat=-26.0, lon=28.05)
     plain = _detour(_corridor(-26.0), 20.0)
 
     def reroute(polygons):
@@ -550,7 +551,7 @@ def test_avoid_blockages_keeps_the_route_when_the_provider_refuses():
 
 def test_avoid_blockages_skips_trips_longer_than_the_router_allows():
     """Hosted ORS caps avoid-area requests at 150 km (error 2004)."""
-    blocker = _incident("closure", incidents.TIER_EXACT, lat=-26.0, lon=28.05)
+    blocker = _incident("closure", incident_text.TIER_EXACT, lat=-26.0, lon=28.05)
     plain = _detour(_corridor(-26.0), 1557.0)
 
     def reroute(polygons):
@@ -570,7 +571,7 @@ def test_avoid_blockages_skips_trips_longer_than_the_router_allows():
 
 
 def test_avoid_blockages_maps_the_ors_limit_error_to_a_refusal():
-    blocker = _incident("closure", incidents.TIER_EXACT, lat=-26.0, lon=28.05)
+    blocker = _incident("closure", incident_text.TIER_EXACT, lat=-26.0, lon=28.05)
     plain = _detour(_corridor(-26.0), 20.0)
 
     def reroute(polygons):

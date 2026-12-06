@@ -7,7 +7,8 @@ which reads as a bug on the map.
 
 import pytest
 
-from incidents import TIER_EXACT, TIER_LANDMARK, merge_incidents
+from incident_merge import merge_incidents
+from incident_text import TIER_EXACT, TIER_LANDMARK
 
 
 def item(**overrides):
