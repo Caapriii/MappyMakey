@@ -12,12 +12,14 @@ import streamlit as st
 UI_DIR = Path(__file__).resolve().parent / "ui"
 
 # The island is composed in this order. Maths first (it is the tested half and
-# nothing in it depends on the DOM), then the map, the sheet, the follow loop, and
-# the mount last so `export default` is the module's entry point.
+# nothing in it depends on the DOM), then the map, the sheet, the suggestions,
+# the follow loop, and the mount last so `export default` is the module's entry
+# point.
 ISLAND_JS = (
     "map_math.js",
     "map_layers.js",
     "map_sheet.js",
+    "map_suggest.js",
     "map_nav.js",
     "map_component.js",
 )
@@ -59,20 +61,33 @@ _MAP_HTML = """
         </div>
 
         <div class="mm-rail">
-            <button type="button" data-role="mute" aria-label="Mute voice guidance"></button>
+            <button type="button" data-role="mute" aria-label="Mute voice guidance"
+                    aria-pressed="false"></button>
             <button type="button" data-role="recenter" aria-label="Recentre on me"></button>
+        </div>
+
+        <!-- Suggestions: the trips this device has planned, offered back. Top
+             left, and hidden while driving — the guidance column owns the top of
+             the screen then, and a driver does not need destination ideas. -->
+        <div class="mm-suggest">
+            <button type="button" class="mm-suggest__button" data-role="suggest"
+                    aria-expanded="false" aria-controls="mm-suggestions">Suggestions</button>
+            <div class="mm-suggest__panel" id="mm-suggestions"
+                 data-role="suggestions" hidden>
+                <p class="mm-suggest__title">Trips you planned</p>
+                <div class="mm-suggest__rows" data-role="suggest-rows"></div>
+            </div>
         </div>
 
         <div class="mm-speed" data-role="speed" hidden>
             <strong data-role="speed-value">0</strong><span>km/h</span>
         </div>
 
-        <section class="mm-sheet" data-role="sheet" data-snap="peek" hidden>
-            <header class="mm-sheet__grip" data-role="sheet-grip"
-                    aria-label="Drag to resize the trip panel">
-                <span></span>
-            </header>
-            <!-- The trip's inputs, in the sheet rather than on the page: there is
+        <!-- The trip panel. Fixed, not a drawer: sized to its content and docked
+             to the bottom of the map. Pulling the old sheet up revealed the rows
+             that were already on screen, and nothing else. -->
+        <section class="mm-sheet" data-role="sheet" hidden>
+            <!-- The trip's inputs, in the panel rather than on the page: there is
                  nothing above the map any more (ADR 0013 phase 3). A real form
                  element, so Enter submits and phones offer their keyboards. -->
             <form class="mm-plan" data-role="plan-pane" hidden>

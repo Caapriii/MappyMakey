@@ -105,6 +105,7 @@ function redraw(instance, ui, payload, setTriggerValue) {
   drawRoute(map, payload);
   drawIncidentLines(map, instance, payload);
   drawSheet(instance, ui, payload);
+  drawSuggest(instance, ui);
   drawMarkers(map, instance, payload, (stationId) => {
     setTriggerValue("stop_click", stationId);
   });
@@ -179,8 +180,10 @@ export default function (component) {
     recalc: root.querySelector('[data-role="recalc"]'),
     recenter: root.querySelector('[data-role="recenter"]'),
     mute: root.querySelector('[data-role="mute"]'),
+    suggest: root.querySelector('[data-role="suggest"]'),
+    suggestions: root.querySelector('[data-role="suggestions"]'),
+    suggestRows: root.querySelector('[data-role="suggest-rows"]'),
     sheet: root.querySelector('[data-role="sheet"]'),
-    grip: root.querySelector('[data-role="sheet-grip"]'),
     sheetTitle: root.querySelector('[data-role="sheet-title"]'),
     sheetRows: root.querySelector('[data-role="sheet-rows"]'),
     tripHead: root.querySelector('[data-role="trip-head"]'),
@@ -225,7 +228,10 @@ export default function (component) {
       followCamera: true,
       watchId: null,
       wakeLock: null,
-      muted: false,
+      // Guidance starts muted: a driver on a cradle in a meeting, or with a
+      // sleeping passenger, is not talked at until they ask for it. The button
+      // shows the state (it reads as muted), never the action.
+      muted: true,
       me: null,
       position: null,
       spokenStep: null,
@@ -250,15 +256,17 @@ export default function (component) {
       lastRecalcAt: 0,
       routeSignature: null,
       incidentLines: null,
-      sheetSnap: null,
-      sheetHeights: null,
+      // The panel's measured height in pixels. It follows the content, so this is
+      // a reading, not a setting (see measureSheet in map_sheet.js).
+      sheetHeight: 0,
       sheetSignature: null,
       // Which pane the sheet is showing. "plan" survives until a route arrives;
       // "trip" is the resting state once there is something to drive.
       sheetMode: null,
-      // Set once the driver has dragged the sheet, so the plan pane's default of
-      // "half" stops overriding their choice on the next paint.
-      sheetTouched: false,
+      // Where the browser says we are, while the start field is carrying it. The
+      // request sends its coordinates; typing in the field clears it.
+      startFix: null,
+      geoAsked: false,
       // Trip inputs are the browser's until they are sent: `planDirty` stops a
       // rerun from overwriting a half-typed destination.
       planDirty: false,
@@ -332,8 +340,8 @@ export default function (component) {
       const current = instance.payload || instance.pending || payload;
       applyHeight(root, parentElement, current.frame_px);
       map.resize();
-      // A rotation or a keyboard changes what a snap is worth in pixels.
-      paintSheet(instance, ui, instance.sheetSnap || "peek");
+      // A rotation or a keyboard changes what the panel is worth in pixels.
+      measureSheet(instance, ui);
     };
     if (typeof ResizeObserver !== "undefined") {
       instance.resizeObserver = new ResizeObserver(refit);
@@ -372,13 +380,16 @@ export default function (component) {
       );
     });
 
-    installSheetDrag(instance, ui);
-
     // Icons are set here, not in the markup: they are inline SVG so the rail
-    // needs no icon font, and a muted driver should see the state, not a glyph
-    // that means "sound is available".
-    if (ui.mute) ui.mute.innerHTML = ICON_SOUND;
+    // needs no icon font. The mute icon is the *state* — guidance starts muted,
+    // so the rail reads as muted from the first frame.
+    paintMute(ui, instance);
     if (ui.recenter) ui.recenter.innerHTML = ICON_TARGET;
+
+    // Where we are, asked for as soon as the panel opens: the start of a trip is
+    // nearly always the phone. Suggestions come from this device's own trip log.
+    requestStartFix(instance, ui);
+    installSuggestions(instance, ui);
 
     // A screen wake lock is dropped whenever the page is hidden, so coming back
     // to the tab has to ask for it again — otherwise the phone sleeps mid-drive
@@ -424,10 +435,7 @@ export default function (component) {
     if (ui.mute) {
       ui.mute.addEventListener("click", () => {
         instance.muted = !instance.muted;
-        // The icon shows the state you are in, not the action available: a muted
-        // rail reads as muted at a glance.
-        ui.mute.innerHTML = instance.muted ? ICON_MUTED : ICON_SOUND;
-        ui.mute.dataset.active = instance.muted ? "true" : "false";
+        paintMute(ui, instance);
         if (instance.muted && "speechSynthesis" in window) {
           window.speechSynthesis.cancel();
         }
@@ -451,6 +459,20 @@ export default function (component) {
         if (!field) continue;
         field.addEventListener("input", () => {
           instance.planDirty = true;
+        });
+      }
+      // Typing in the start field is the driver taking the start point back from
+      // the browser, so the fix stops being sent from that keystroke on.
+      if (ui.planStart) {
+        ui.planStart.addEventListener("input", () => {
+          instance.startFix = null;
+        });
+        // Tapping "Current location" selects the words, so typing replaces them
+        // instead of appending to a place the driver did not choose.
+        ui.planStart.addEventListener("focus", () => {
+          if (instance.startFix && ui.planStart.value === LOCATION_LABEL) {
+            ui.planStart.select();
+          }
         });
       }
       for (const field of [ui.planRadius, ui.planIncidents, ui.planAvoid]) {
@@ -486,11 +508,7 @@ export default function (component) {
     // last sent, so reopening it shows the trip you are on.
     if (ui.edit) {
       ui.edit.addEventListener("click", () => {
-        instance.sheetMode = "plan";
-        instance.sheetDirty = false;
-        instance.sheetTouched = false;
-        instance.sheetSnap = "half";
-        drawSheet(instance, ui, instance.payload || {});
+        openPlanEditor(instance, ui);
       });
     }
   }

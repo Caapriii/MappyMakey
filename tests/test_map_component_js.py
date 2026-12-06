@@ -179,8 +179,15 @@ def test_the_navigation_harness_mounts_the_real_component(tmp_path):
     # It must serve exactly what Streamlit serves, not a copy that can drift.
     assert bundle == map_view.component_js()
     assert "<div class=\"mm-map\">" in page
+    # In a shadow root, as Streamlit mounts a component. A harness in the light DOM
+    # passes checks the app fails — it hid a popover that closed on its own opening,
+    # because a click inside a shadow root reaches `document` retargeted to its host.
+    assert "attachShadow" in page
     # A harness on a machine with no GPS has to supply both devices itself.
     assert "watchPosition" in page and "window.__fix" in page
+    # ...including the one-shot fix the start field asks for as the panel opens.
+    # Without it the island throws on mount and every check fails at once.
+    assert "getCurrentPosition" in page and "window.__geoRequests" in page
     assert "speechSynthesis" in page and "window.__spoken" in page
 
 

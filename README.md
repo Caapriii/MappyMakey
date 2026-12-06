@@ -152,10 +152,16 @@ the manoeuvre *after* that one, so a lane can be picked before the turn rather t
 right edge carries circular mute and recentre buttons; the bottom-left carries current speed when the
 fix reports one. Examples come from a real Pretoria→Cape Town plan, not a mock.
 
-Below the map, the sheet leads with the answer — the ETA in green (`14 h 22 min`), then
+Below the map, the panel leads with the answer — the ETA in green (`14 h 22 min`), then
 `1464 km · arrive 08:11`, then the pills: `Start navigation` in the accent colour before a drive,
-`Recalculate` and a red `End` during one. The trip's own totals and the incident rows scroll beneath
-that head; dragging the sheet never pushes the ETA or the buttons out of reach.
+`Recalculate` and a red `End` during one. It is fixed rather than draggable (**ADR 0020**): sized to
+what it is showing, docked to the bottom, and it does not move, so the ETA and the buttons are always
+in the same place. The trip's totals and the incident rows scroll inside it.
+
+The start field fills itself from the phone (`Current location`) and asks for location permission as
+the panel opens; tapping it lets you type a place instead. Voice guidance starts muted. A
+`Suggestions` button, top left while you are planning, offers the trips this device has already
+planned — kept on the phone, never sent anywhere.
 
 ### Verifying the follow loop without a car
 
@@ -210,6 +216,7 @@ Decisions are recorded as ADRs, including the ones that *failed* verification.
 | [0017](docs/adr/0017-guidance-hud-and-plan-bar.md) | The guidance HUD (hero distance, glyph, "then" line, ETA-led sheet) and a plan bar whose fields are one tap away |
 | [0018](docs/adr/0018-vendored-browser-dependencies.md) | The island runs only code we ship: MapLibre/pmtiles/basemaps vendored into `static/vendor/`, pinned and checksummed, no CDN |
 | [0019](docs/adr/0019-plan-latency.md) | A plan in three seconds: pooled connections, bounded fan-out, per-chunk corridor cache, and the route drawn before its fuel plan |
+| [0020](docs/adr/0020-fixed-panel-and-local-suggestions.md) | The trip panel is fixed, the start defaults to the phone's position, guidance starts muted, and suggestions are the device's own trip log |
 
 ---
 
@@ -245,6 +252,7 @@ a second. The tool reports each phase so the next optimisation has a number to b
 | `test_provider_switching.py` | a named provider beats config; a timeout must not replan elsewhere |
 | `test_incidents.py` | feed parsing, exact-vs-approximate tiering, corridor placement, detour budget |
 | `test_alternatives.py` | radius search, detour cost, station replacement, recalculation |
+| `test_geo.py` | a "lat, lon" string is a position and everything else is a place name |
 | `test_app.py` | the Streamlit flow end to end via `AppTest`, including component triggers |
 | `test_app_contract.py` | the page's contract: widget keys, session defaults, replan isolation |
 | `test_map_payload.py` | coordinate order, radius polygon, bounds, manoeuvre table |
@@ -327,7 +335,8 @@ map_payload.py     pure payload builders — geometry, bounds, manoeuvre table (
 map_view.py        mounts the MapLibre island
 ui/                the island, composed in this order by map_view.ISLAND_JS:
                    map_math.js (pure, node-tested), map_layers.js (style, sources,
-                   layers, markers), map_sheet.js (snaps, drag, the plan pane),
+                   layers, markers), map_sheet.js (the fixed panel, the plan form,
+                   the start field), map_suggest.js (the device's own trip log),
                    map_nav.js (the follow loop), map_component.js (the mount)
 static/vendor/     the island's libraries, committed and pinned (ADR 0018); regenerate with
                    tools/vendor_ui.py, verified by `--check` in CI

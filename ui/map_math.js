@@ -10,48 +10,36 @@
  */
 
 /**
- * Where a bottom sheet can rest, as a fraction of the visible viewport.
- * Peek shows the ETA and the action pills with the trip line just under them;
- * half shows the trip; full shows everything.
+ * A position as the text the planner reads back: "lat, lon".
+ *
+ * This is how the sheet sends "start from where I am" — the one shape a router
+ * can take without a geocode round trip or a street address. Fixed decimals keep
+ * the payload stable, so the same fix is never two different strings.
  */
-export const SHEET_SNAPS = { peek: 0.26, half: 0.45, full: 0.92 };
-
-const SNAP_ORDER = ["peek", "half", "full"];
-// A flick this fast moves a snap even if the finger stopped far from it.
-const FLICK_PX_PER_MS = 0.5;
-
-export function snapHeights(available) {
-  const round = (value) => Math.round(value);
-  return {
-    peek: round(available * SHEET_SNAPS.peek),
-    half: round(available * SHEET_SNAPS.half),
-    full: round(available * SHEET_SNAPS.full),
-  };
+export function coordinateText(point) {
+  if (!point) return "";
+  const lat = Number(point.lat);
+  const lon = Number(point.lon);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return "";
+  return `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
 }
 
 /**
- * Which snap a drag should settle on.
+ * The reverse: a place string that is really a position, or null.
  *
- * Below the flick threshold it is simply the nearest; above it the sheet moves one
- * snap in the direction of the flick, which is what makes a short flick feel
- * responsive instead of sticky at the snap it started from.
+ * Anything else is a place name. The bounds check is what stops a typo like
+ * "100, 28" from becoming a trip that starts in space — the failure a driver
+ * would not see until the route came back on the wrong continent.
  */
-export function settleSnap(height, heights, velocity = 0) {
-  const names = SNAP_ORDER.filter((name) => typeof heights[name] === "number");
-  if (!names.length) return "peek";
-
-  let nearest = names[0];
-  for (const name of names) {
-    const distance = Math.abs(heights[name] - height);
-    if (distance < Math.abs(heights[nearest] - height)) nearest = name;
-  }
-
-  if (Math.abs(velocity) < FLICK_PX_PER_MS) return nearest;
-
-  // Dragging *down* (positive velocity) shrinks the sheet.
-  const step = velocity > 0 ? -1 : 1;
-  const index = names.indexOf(nearest) + step;
-  return names[Math.max(0, Math.min(names.length - 1, index))];
+export function parseCoordinateText(text) {
+  const match = /^\s*(-?\d{1,3}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*$/.exec(
+    String(text == null ? "" : text),
+  );
+  if (!match) return null;
+  const lat = Number(match[1]);
+  const lon = Number(match[2]);
+  if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+  return { lat, lon };
 }
 
 export function toRadians(value) {

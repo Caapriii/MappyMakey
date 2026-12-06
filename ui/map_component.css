@@ -189,6 +189,91 @@
   color: var(--mm-danger-soft);
 }
 
+/* Suggestions: top left, out of the way of the guidance column. The island hides
+   the button while driving, because the top of the screen belongs to the next
+   turn — so this corner is only ever a planning affordance. */
+.mm-suggest {
+  position: absolute;
+  top: calc(var(--mm-gutter) + var(--mm-safe-top));
+  left: calc(var(--mm-gutter) + var(--mm-safe-left));
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+}
+
+.mm-suggest__button {
+  min-height: var(--mm-tap);
+  padding: 0 0.95rem;
+  border: none;
+  border-radius: var(--mm-radius-pill);
+  background: var(--mm-surface-solid);
+  color: var(--mm-text);
+  font-size: var(--mm-font-body);
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: var(--mm-shadow-float);
+}
+
+.mm-suggest__panel {
+  max-width: 15rem;
+  max-height: 40vh;
+  overflow-y: auto;
+  padding: 0.5rem;
+  border: 1px solid var(--mm-border);
+  border-radius: var(--mm-radius-card);
+  background: var(--mm-surface);
+  box-shadow: var(--mm-shadow);
+  backdrop-filter: var(--mm-blur);
+  overscroll-behavior: contain;
+}
+
+.mm-suggest__title {
+  margin: 0 0 0.3rem;
+  padding: 0 0.5rem;
+  color: var(--mm-text-dim);
+  font-size: var(--mm-font-small);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.mm-suggest__trip {
+  display: block;
+  width: 100%;
+  padding: 0.55rem 0.5rem;
+  border: 0;
+  border-radius: var(--mm-radius);
+  background: transparent;
+  color: var(--mm-text);
+  font-family: inherit;
+  font-size: var(--mm-font-body);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mm-suggest__trip span {
+  color: var(--mm-text-dim);
+  font-size: var(--mm-font-small);
+  font-weight: 600;
+}
+
+.mm-suggest__trip:hover,
+.mm-suggest__trip:focus-visible {
+  background: rgba(255, 255, 255, 0.06);
+  outline: none;
+}
+
+.mm-suggest__empty {
+  margin: 0;
+  padding: 0.2rem 0.5rem 0.4rem;
+  color: var(--mm-text-muted);
+  font-size: var(--mm-font-small);
+  line-height: 1.35;
+}
+
 /* Current speed, where the driver can glance at it without leaving the map. */
 .mm-speed {
   position: absolute;
@@ -351,9 +436,12 @@
   }
 }
 
-/* Bottom sheet (ADR 0013, phase 2). JS owns the height so a drag can interpolate;
-   the snap fractions themselves come from map_math.snapHeights, where they are
-   unit-tested. It sits above the markers' z-index because it is the foreground. */
+/* The bottom panel (ADR 0013, phase 2; fixed rather than draggable since phase 4).
+   It is sized to its content and docked to the bottom of the map: no drag, no
+   snaps, nothing to pull. A drawer has to reward the pull, and this one only ever
+   showed the rows that were already on screen — the vehicle settings, the one
+   thing that really needs room, are a disclosure inside the pane. It sits above
+   the markers' z-index because it is the foreground. */
 .mm-sheet {
   position: absolute;
   left: 0;
@@ -362,6 +450,9 @@
   z-index: 4;
   display: flex;
   flex-direction: column;
+  /* Tall enough for the trip and the form, short enough to leave road on screen.
+     The cap is what a long list of status rows scrolls inside. */
+  max-height: 62%;
   overflow: hidden;
   border-top: 1px solid var(--mm-border);
   border-radius: var(--mm-radius-lg) var(--mm-radius-lg) 0 0;
@@ -369,60 +460,20 @@
   color: var(--mm-text-body);
   box-shadow: var(--mm-shadow);
   backdrop-filter: var(--mm-blur);
-  transition: height 180ms ease;
-}
-
-/* No easing while a finger is on it, or the sheet lags the drag. */
-.mm-sheet[data-dragging="true"] {
-  transition: none;
-}
-
-/* The plan pane's resting size: as tall as its content, up to a bit more than
-   half the map. A fixed fraction left a hole under a short form, and the form is
-   meant to look like the only thing on screen. */
-.mm-sheet[data-snap="auto"] {
-  height: auto;
-  max-height: 58%;
-  transition: none;
-}
-
-.mm-sheet[data-snap="auto"] .mm-plan {
-  /* The form scrolls inside the cap; the sheet itself does not grow past it. */
-  overflow-y: auto;
-  padding-bottom: calc(1rem + var(--mm-safe-bottom));
 }
 
 /* Opening the vehicle settings is a deliberate request for the numbers, so the
-   sheet grows to show them instead of scrolling a form the driver is filling in. */
-.mm-sheet[data-snap="auto"]:has(.mm-plan__more[open]) {
+   panel grows to show them instead of scrolling a form the driver is filling in. */
+.mm-sheet:has(.mm-plan__more[open]) {
   max-height: 84%;
 }
 
-.mm-sheet__grip {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 28px;
-  padding: 0.35rem 0 0.2rem;
-  cursor: grab;
-  /* The drag must not become a map pan. */
-  touch-action: none;
-}
-
-.mm-sheet__grip span {
-  width: 44px;
-  height: 4px;
-  border-radius: 2px;
-  background: var(--mm-border-strong);
-}
-
 /* The sheet's head never scrolls: the ETA, the trip line and the action pills
-   are what the driver came back to look at, so dragging the sheet open must not
-   push them out of reach. Only the status rows below scroll. */
+   are what the driver came back to look at, so a long list of rows must not push
+   them out of reach. Only the status rows below scroll. */
 .mm-sheet__head {
   flex: 0 0 auto;
-  padding: 0 var(--mm-gutter);
+  padding: 0.75rem var(--mm-gutter) 0;
 }
 
 .mm-sheet__stats {
@@ -505,6 +556,9 @@
 
 .mm-sheet__rows {
   flex: 1 1 auto;
+  /* A flex child will not shrink below its content without this, and the panel
+     would grow past its max-height instead of scrolling. */
+  min-height: 0;
   overflow-y: auto;
   padding: 0 var(--mm-gutter) calc(var(--mm-gutter) + var(--mm-safe-bottom));
   /* Scrolling past the end must not scroll the page behind it. */
@@ -522,8 +576,10 @@
   flex: 1 1 auto;
   flex-direction: column;
   gap: 0.5rem;
+  /* Scrolls inside the panel's cap rather than growing it past the map. */
+  min-height: 0;
   overflow-y: auto;
-  padding: 0 var(--mm-gutter) calc(var(--mm-gutter) + var(--mm-safe-bottom));
+  padding: 0.75rem var(--mm-gutter) calc(var(--mm-gutter) + var(--mm-safe-bottom));
   overscroll-behavior: contain;
 }
 

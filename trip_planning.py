@@ -347,8 +347,11 @@ def _planned_route(
     phase = _stopwatch(timings)
 
     with phase("geocode"):
-        a = trip_data.cached_geocode(start)
-        b = trip_data.cached_geocode(destination)
+        # A start that is really a position ("-26.2, 28.04") needs no geocode: the
+        # island sends the driver's own fix that way, and a router takes a point
+        # as happily as a name.
+        a = geo.parse_coords(start) or trip_data.cached_geocode(start)
+        b = geo.parse_coords(destination) or trip_data.cached_geocode(destination)
     if a is None or b is None:
         raise PlanRejected("Couldn't find one of those places. Try a simpler name.")
 

@@ -128,6 +128,47 @@ def test_a_route_can_be_planned_before_its_fuel_plan(monkeypatch):
     assert planned["show_incidents"] is True
 
 
+def test_a_trip_can_start_where_the_phone_is(monkeypatch):
+    """The start field carries a position when it reads "Current location".
+
+    Geocoding the driver's own coordinates would be a wasted round trip and a
+    worse answer than the fix itself: the provider would snap it to the nearest
+    street, which is not where the car is.
+    """
+    asked = []
+
+    def geocode(place):
+        asked.append(place)
+        return (0.0, 1.0)
+
+    route = {
+        "points": [(0.0, 0.0), (0.0, 1.0)],
+        "distance_km": 111.0,
+        "duration_h": 1.5,
+        "steps": [],
+        "end": (0.0, 1.0),
+    }
+    monkeypatch.setattr(trip_planning.trip_data, "cached_geocode", geocode)
+    monkeypatch.setattr(
+        trip_planning.trip_data, "cached_route", lambda *args, **kwargs: dict(route)
+    )
+
+    planned = trip_planning._planned_route(
+        "-26.20410, 28.04730",
+        "Saldanha",
+        60,
+        12.0,
+        True,
+        True,
+        stop_after_route=True,
+    )
+
+    # Only the destination went to the geocoder...
+    assert asked == ["Saldanha"]
+    # ...and the trip starts exactly where the phone said.
+    assert planned["start"] == (-26.2041, 28.0473)
+
+
 def test_finishing_a_route_that_is_already_finished_does_nothing():
     assert trip_planning.finish_plan({"points": []}) is False
     assert trip_planning.finish_plan(None) is False

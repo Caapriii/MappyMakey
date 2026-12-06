@@ -6,6 +6,7 @@ route projections are the ones the fuel planner and the map agree on.
 """
 
 import math
+import re
 
 try:
     import numpy as np
@@ -14,6 +15,30 @@ except ImportError:  # numpy ships with the venv; keep a scalar path regardless
 
 
 EARTH_RADIUS_KM = 6371.0
+
+# "lat, lon", as the island's start field writes it (ui/map_math.coordinateText).
+_COORDS = re.compile(r"^\s*(-?\d{1,3}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*$")
+
+
+def parse_coords(text):
+    """A ``"lat, lon"`` string as a ``(lat, lon)`` point, or ``None``.
+
+    The island sends the driver's own position this way, so a trip can start
+    where the car is without a geocode round trip — and without inventing a
+    street address for a lay-by.
+
+    Everything else is a *place name* and belongs at the geocoder, so this is
+    deliberately strict: two numbers, comma-separated, inside the planet's
+    bounds. ``"100, 28"`` is a typo, not a position, and returning it would put
+    the start of the trip in space.
+    """
+    match = _COORDS.match(str(text if text is not None else ""))
+    if not match:
+        return None
+    lat, lon = float(match.group(1)), float(match.group(2))
+    if abs(lat) > 90 or abs(lon) > 180:
+        return None
+    return (lat, lon)
 
 
 def haversine_km(a, b):

@@ -10,6 +10,7 @@ import test from "node:test";
 
 import {
   arrivalClock,
+  coordinateText,
   cumulativeKm,
   currentStepIndex,
   distanceAheadKm,
@@ -24,10 +25,9 @@ import {
   incidentLineCollection,
   nearestIndex,
   nextTurn,
+  parseCoordinateText,
   routeSignature,
   segmentDistanceKm,
-  settleSnap,
-  snapHeights,
   spokenDistance,
   thenLine,
   trackIndex,
@@ -274,36 +274,33 @@ test("durations drop the hours when there are none", () => {
   assert.equal(formatDuration(2), "2 h");
 });
 
-test("the sheet's snaps are ordered and proportional", () => {
-  const heights = snapHeights(800);
+test("a position becomes text the planner can read, and back again", () => {
+  const text = coordinateText({ lat: -26.2041, lon: 28.0473 });
 
-  assert.deepEqual(heights, { peek: 208, half: 360, full: 736 });
-  assert.ok(heights.peek < heights.half && heights.half < heights.full);
+  assert.equal(text, "-26.20410, 28.04730");
+  // The round trip has to survive: the sheet sends this, Python echoes it back.
+  assert.deepEqual(parseCoordinateText(text), { lat: -26.2041, lon: 28.0473 });
 });
 
-test("a slow drag settles on the nearest snap", () => {
-  const heights = { peek: 96, half: 360, full: 736 };
-
-  assert.equal(settleSnap(100, heights), "peek");
-  assert.equal(settleSnap(340, heights), "half");
-  assert.equal(settleSnap(700, heights), "full");
+test("a place name is not a position", () => {
+  // The whole point of the parse: these must keep going to the geocoder.
+  for (const text of ["Sinoville", "N1, Buccleuch", "1 Main Road", "", "   "]) {
+    assert.equal(parseCoordinateText(text), null, `${JSON.stringify(text)} parsed as a position`);
+  }
+  assert.equal(parseCoordinateText(null), null);
 });
 
-test("a flick moves one snap in the direction thrown", () => {
-  const heights = { peek: 96, half: 360, full: 736 };
-
-  // Up (negative velocity) opens further; down closes.
-  assert.equal(settleSnap(360, heights, -1.2), "full");
-  assert.equal(settleSnap(360, heights, 1.2), "peek");
-  // A flick that starts *near* the end must not move past it.
-  assert.equal(settleSnap(700, heights, -1.2), "full");
-  assert.equal(settleSnap(100, heights, 1.2), "peek");
-  // Just under the threshold behaves like a slow drag.
-  assert.equal(settleSnap(360, heights, 0.3), "half");
+test("coordinates outside the planet are refused, not clipped", () => {
+  // A typo that slipped through as a position would plan a trip from nowhere.
+  assert.equal(parseCoordinateText("100, 28"), null);
+  assert.equal(parseCoordinateText("-26.2, 200"), null);
+  // The edges themselves are real places.
+  assert.deepEqual(parseCoordinateText("90, 180"), { lat: 90, lon: 180 });
 });
 
-test("a sheet with no measured heights still reports a snap", () => {
-  assert.equal(settleSnap(0, {}), "peek");
+test("an incomplete position is not text", () => {
+  assert.equal(coordinateText(null), "");
+  assert.equal(coordinateText({ lat: NaN, lon: 28 }), "");
 });
 
 test("only incidents with a real road stretch become lines", () => {

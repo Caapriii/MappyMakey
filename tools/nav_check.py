@@ -75,7 +75,7 @@ def run(port, executable, cdp=None):
             # Start is only un-hidden once the style has loaded and the route is
             # drawn, so this is also the "the map came up" assertion.
             page.wait_for_function(
-                "() => { const b = document.querySelector('[data-role=\"start\"]');"
+                "() => { const b = window.__q('[data-role=\"start\"]');"
                 " return b && !b.hidden; }",
                 timeout=120000,
             )
@@ -118,6 +118,27 @@ def main(argv=None):
 
 def drive(page, check):
     """Push one scripted drive through the island and assert the readouts."""
+    mute = page.locator('[data-role="mute"]')
+
+    # Guidance is off until it is asked for. The button is the state, so it reads
+    # as muted, and nothing has been spoken yet.
+    check(
+        "voice guidance starts muted",
+        [
+            mute.evaluate("el => el.dataset.active"),
+            page.evaluate("window.__spoken.length"),
+        ],
+        ["true", 0],
+    )
+    # One tap is all it takes. The rest of this drive depends on it being on.
+    mute.dispatch_event("click")
+    page.wait_for_timeout(100)
+    check(
+        "and one tap turns it on",
+        mute.evaluate("el => el.dataset.active"),
+        "false",
+    )
+
     page.click('[data-role="start"]')
     page.wait_for_timeout(300)
     check(
@@ -255,6 +276,13 @@ def drive(page, check):
         "Recalculating from your position…",
     )
 
+    # --- suggestions are for planning, not for driving ----------------------
+    suggest = page.locator('[data-role="suggest"]')
+    check("suggestions keep out of a drive's way", suggest.is_hidden(), True)
+    page.click('[data-role="start"]')  # stop: the driver is planning again
+    page.wait_for_timeout(300)
+    check("and come back when the drive ends", suggest.is_hidden(), False)
+
     drive_plan_form(page, check)
 
 
@@ -274,7 +302,14 @@ def drive_plan_form(page, check):
     edit.dispatch_event("click")
     page.wait_for_timeout(250)
     check("editing reveals the plan form", start.is_hidden(), False)
-    check("the form echoes the trip's start", start.input_value(), "Sinoville")
+    # The trip starts where the phone is: the field says so in words, and what it
+    # sends is the position behind those words.
+    check("the start defaults to where you are", start.input_value(), "Current location")
+    check(
+        "and it was asked for as the panel opened",
+        page.evaluate("window.__geoRequests"),
+        1,
+    )
     check("and its destination", to.input_value(), "Saldanha")
     # The trip's own pane steps out of the way while the form is open.
     check(
@@ -310,7 +345,13 @@ def drive_plan_form(page, check):
     check("pressing Plan sends one plan trigger", len(plans), 1)
     if plans:
         value = plans[0]["value"]
-        check("the trigger carries the places", [value["start"], value["destination"]], ["Sinoville", "Cape Town"])
+        # The words "Current location" never leave the browser: the position
+        # behind them does, so the planner has a point rather than a phrase.
+        check(
+            "the trigger carries the places",
+            [value["start"], value["destination"]],
+            ["-25.00000, 28.00000", "Cape Town"],
+        )
         # id:seq is the protocol's guard against a stale value replanning twice.
         check("the trigger is discrete", bool(value.get("id")) and value.get("seq"), True)
         check(
@@ -320,6 +361,7 @@ def drive_plan_form(page, check):
         )
 
     drive_economy_unit(page, check)
+    drive_suggestions(page, check)
 
 
 def drive_economy_unit(page, check):
@@ -377,6 +419,37 @@ def drive_economy_unit(page, check):
     ]
     last = plans[-1]["value"] if plans else {}
     check("the trigger carries the unit", [last.get("unit"), last.get("economy")], ["L/100km", 12.5])
+
+
+def drive_suggestions(page, check):
+    """The Suggestions button: this device's own trip log, offered back.
+
+    Where the list comes from is the point — localStorage, so it works in a car
+    park with no signal and nothing about a trip leaves the phone.
+    """
+    suggest = page.locator('[data-role="suggest"]')
+    panel = page.locator('[data-role="suggestions"]')
+    start = page.locator('[data-role="plan-start"]')
+    to = page.locator('[data-role="plan-to"]')
+
+    check("the button says what it is", suggest.inner_text(), "Suggestions")
+
+    suggest.dispatch_event("click")
+    page.wait_for_timeout(250)
+    check("tapping it opens the list", panel.is_hidden(), False)
+    check(
+        "the trip just planned is offered back",
+        "Cape Town" in panel.inner_text(),
+        True,
+    )
+
+    page.locator('[data-role="suggestions"] [data-trip]').first.dispatch_event("click")
+    page.wait_for_timeout(250)
+    # One tap refills the form — and stops there. The driver still presses Plan.
+    check("one tap refills the form", to.input_value(), "Cape Town")
+    check("with the start it was planned from", start.input_value(), "Current location")
+    check("and the form is open to show it", start.is_hidden(), False)
+    check("and it fills rather than sends", panel.is_hidden(), True)
 
 
 if __name__ == "__main__":

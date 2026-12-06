@@ -1,30 +1,31 @@
 // ----------------------------------------------------------------------------
-// The bottom sheet: how tall it rests, how it drags, the trip's pane, the
-// trip's *editor* (the plan pane), and the camera fit above it.
+// The bottom panel: the trip's pane, the trip's *editor* (the plan pane), how
+// tall it is, and the camera fit above it.
+//
+// It is fixed, not a drawer. It used to be draggable between snaps, and a driver
+// who pulled it up found the rows that were already on screen — motion that
+// promised more than it delivered. Room is asked for where it is needed instead:
+// the vehicle settings are a disclosure inside the pane, and the panel grows to
+// show them.
 // ----------------------------------------------------------------------------
 
-// A plan that has not come back in this long is not coming: the sheet says so
+// A plan that has not come back in this long is not coming: the panel says so
 // and takes input again, rather than spinning through a drive.
 const PLAN_TIMEOUT_MS = 45000;
-function sheetHeightAvailable(instance) {
-  const map = instance.map;
-  const container = map ? map.getContainer() : null;
-  return Math.round(
-    container && container.clientHeight
-      ? container.clientHeight
-      : visibleViewportHeight(),
-  );
-}
 
-// The camera keeps the route above the sheet: padding is how MapLibre lets you
+// What the start field says while it carries the driver's own position. What it
+// *sends* is "lat, lon" (map_math.coordinateText); these are only the words.
+const LOCATION_LABEL = "Current location";
+
+// The camera keeps the route above the panel: padding is how MapLibre lets you
 // say "this much of the screen is covered".
 function applySheetPadding(instance) {
   const map = instance.map;
-  if (!map || !instance.sheetHeights || !instance.sheetSnap) return;
+  if (!map || !instance.sheetHeight) return;
   map.easeTo({
     padding: {
       top: 0,
-      bottom: instance.sheetHeights[instance.sheetSnap] + 12,
+      bottom: instance.sheetHeight + 12,
       left: 0,
       right: 0,
     },
@@ -32,43 +33,33 @@ function applySheetPadding(instance) {
   });
 }
 
-// The pill buttons and the progress readout are map chrome, but the sheet is
-// also on the map, and at rest its peek height lands exactly on top of them: the
-// sheet painted over Start, Stop and Recalculate and swallowed every tap. Lifting
-// them clear of the *resting* height fixes reachability without making the
-// controls jump around while the driver drags the sheet open (a sheet dragged
-// open still covers them — that is what an open sheet is for).
-function setActionLift(instance, peek) {
+// The pill buttons and the progress readout are map chrome, but the panel is on
+// the map too, and it painted over Start, Stop and Recalculate and swallowed
+// every tap. The rail is lifted by the panel's *measured* height, so the control
+// moves out of the way of whatever the panel turns out to need.
+function setActionLift(instance, height) {
   const root = instance.root;
   if (!root) return;
-  const lift = Math.max(0, Math.round((Number(peek) || 0) + 12));
+  const lift = Math.max(0, Math.round((Number(height) || 0) + 12));
   root.style.setProperty("--mm-lift", `${lift}px`);
 }
 
-function paintSheet(instance, ui, snapName) {
-  if (!ui.sheet || ui.sheet.hidden) return;
-  const heights = snapHeights(sheetHeightAvailable(instance));
-
-  // "auto" is the plan pane's resting state: size to the form rather than to a
-  // fraction of the screen. A half-height sheet with a short form in it reads as
-  // a panel with a hole in it, which is the thing this phase set out to remove.
-  if (snapName === "auto") {
-    ui.sheet.dataset.snap = "auto";
-    ui.sheet.style.height = "auto";
-    const measured = Math.round(ui.sheet.getBoundingClientRect().height);
-    instance.sheetHeights = { ...heights, auto: measured };
-    instance.sheetSnap = "auto";
-    setActionLift(instance, measured);
-    applySheetPadding(instance);
+// The one place the panel's height is read. The rail's lift, the camera padding
+// and the route fit all come from here, so there is no second opinion to drift.
+//
+// Height follows content, so this runs after the DOM has painted rather than
+// being told a number by a drag.
+function measureSheet(instance, ui) {
+  if (!ui.sheet || ui.sheet.hidden) {
+    if (instance.sheetHeight === 0) return;
+    instance.sheetHeight = 0;
+    setActionLift(instance, 0);
     return;
   }
-
-  const snap = heights[snapName] ? snapName : "peek";
-  instance.sheetHeights = heights;
-  instance.sheetSnap = snap;
-  ui.sheet.dataset.snap = snap;
-  ui.sheet.style.height = `${heights[snap]}px`;
-  setActionLift(instance, heights.peek);
+  const height = Math.round(ui.sheet.getBoundingClientRect().height);
+  if (height === instance.sheetHeight) return;
+  instance.sheetHeight = height;
+  setActionLift(instance, height);
   applySheetPadding(instance);
 }
 
@@ -79,8 +70,7 @@ function drawSheet(instance, ui, payload) {
   // sheet": the plan pane is what a first-time visitor sees.
   if (!sheet && !payload.plan) {
     ui.sheet.hidden = true;
-    instance.sheetSnap = null;
-    instance.sheetHeights = null;
+    instance.sheetHeight = 0;
     setActionLift(instance, 0);
     return;
   }
@@ -124,16 +114,68 @@ function drawSheet(instance, ui, payload) {
   }
 
   drawPlan(instance, ui, payload.plan);
-  // Editing sizes itself to the form; the trip can rest at the peek. A height the
-  // driver chose always wins.
-  paintSheet(
-    instance,
-    ui,
-    instance.sheetTouched
-      ? instance.sheetSnap || "peek"
-      : instance.sheetMode === "plan"
-        ? "auto"
-        : instance.sheetSnap || "peek",
+  // The panel is exactly as tall as what it is showing: measure once that has
+  // painted. Nothing else decides its height, which is the point of it being fixed.
+  measureSheet(instance, ui);
+}
+
+// The start field has two states, and the driver's own hands decide which wins:
+//
+// * "Current location" — the browser gave us a fix, and the request sends its
+//   coordinates rather than these words.
+// * a place name — typed by the driver, or echoed back by Python.
+//
+// Python echoes the coordinates back after a plan, so a rerun does not turn
+// "Current location" into "-26.20410, 28.04730" under the driver's eyes.
+function paintPlanStart(instance, ui, start) {
+  if (!ui.planStart) return;
+  const text = String(start || "");
+  const point = parseCoordinateText(text);
+  if (point) {
+    instance.startFix = point;
+    ui.planStart.value = LOCATION_LABEL;
+    return;
+  }
+  if (text) {
+    // A real place name: the fix is no longer the start, and must not silently
+    // become it again on the next rerun.
+    instance.startFix = null;
+    ui.planStart.value = text;
+    return;
+  }
+  // Nothing stored yet. The fix, if the browser has given us one, is the best
+  // answer there is — that is what makes a first visit one tap from a route.
+  ui.planStart.value = instance.startFix ? LOCATION_LABEL : "";
+}
+
+// Ask where we are as soon as the panel opens, because the start of a trip is
+// nearly always the phone. A driver who taps the field is overriding that, and
+// the fix stops being used from that keystroke on.
+//
+// A refusal is permanent for the session (the browser will not ask twice), so it
+// is not retried: the field simply goes back to being a text box, and says so.
+function requestStartFix(instance, ui) {
+  if (instance.geoAsked) return;
+  const geolocation = navigator.geolocation;
+  if (!geolocation || typeof geolocation.getCurrentPosition !== "function") return;
+  instance.geoAsked = true;
+  geolocation.getCurrentPosition(
+    (fix) => {
+      const point = { lat: fix.coords.latitude, lon: fix.coords.longitude };
+      const showing = ui.planStart ? ui.planStart.value : "";
+      // A place the driver typed, or one Python echoed, outranks the fix.
+      if (instance.planDirty || (showing && showing !== LOCATION_LABEL)) {
+        return;
+      }
+      instance.startFix = point;
+      if (ui.planStart) ui.planStart.value = LOCATION_LABEL;
+    },
+    () => {
+      if (ui.planStart && !instance.planDirty && !ui.planStart.value) {
+        ui.planStart.placeholder = "Location off — type a start";
+      }
+    },
+    { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 },
   );
 }
 
@@ -142,7 +184,7 @@ function drawSheet(instance, ui, payload) {
 // half-typed destination. `planDirty` is cleared when a plan request is sent.
 function fillPlanFields(instance, ui, plan) {
   if (!plan || instance.planDirty) return;
-  if (ui.planStart) ui.planStart.value = plan.start || "";
+  paintPlanStart(instance, ui, plan.start);
   if (ui.planTo) ui.planTo.value = plan.destination || "";
   if (ui.planTank) {
     const [low, high] = (plan.limits && plan.limits.tank) || [10, 200];
@@ -231,6 +273,23 @@ function paintPlanRange(instance, ui) {
       : "";
 }
 
+// Opening the editor is a decision taken *now*, so it cancels "a plan is in
+// flight": an answer the driver has already moved on from must not close the
+// form under their hands. It is the one way in — the Edit button and a
+// suggestion both come through here.
+function openPlanEditor(instance, ui) {
+  instance.planPending = false;
+  if (instance.planTimer != null) {
+    window.clearTimeout(instance.planTimer);
+    instance.planTimer = null;
+  }
+  if (ui.planGo) ui.planGo.dataset.busy = "false";
+  if (ui.sheet) delete ui.sheet.dataset.busy;
+  instance.sheetMode = "plan";
+  instance.sheetDirty = false;
+  drawSheet(instance, ui, instance.payload || {});
+}
+
 function drawPlan(instance, ui, plan) {
   if (!ui.planPane) return;
   if (!plan) {
@@ -249,7 +308,11 @@ function drawPlan(instance, ui, plan) {
 function planRequest(instance, ui) {
   const text = (element) => (element ? element.value.trim() : "");
   const number = (element) => (element ? Number(element.value) : NaN);
-  const start = text(ui.planStart);
+  // Where the phone is beats the words in the field, until the driver types: the
+  // field reads "Current location" because it is carrying a position.
+  const start = instance.startFix
+    ? coordinateText(instance.startFix)
+    : text(ui.planStart);
   const destination = text(ui.planTo);
   if (!(start && destination)) {
     // Answered here rather than by the server: it is the one mistake that needs
@@ -262,6 +325,10 @@ function planRequest(instance, ui) {
     else if (ui.planTo) ui.planTo.focus();
     return;
   }
+
+  // The trip is worth offering back next time, so it goes into the device's own
+  // short log before anything is sent (see map_suggest.js).
+  rememberTrip(start, destination);
 
   instance.planPending = true;
   instance.planDirty = false;
@@ -303,72 +370,6 @@ function planRequest(instance, ui) {
   }, PLAN_TIMEOUT_MS);
 }
 
-function installSheetDrag(instance, ui) {
-  const sheet = ui.sheet;
-  const grip = ui.grip;
-  if (!sheet || !grip) return;
-
-  let drag = null;
-
-  grip.addEventListener("pointerdown", (event) => {
-    if (event.button) return;
-    drag = {
-      startY: event.clientY,
-      startHeight: sheet.getBoundingClientRect().height,
-      lastY: event.clientY,
-      lastAt: performance.now(),
-      velocity: 0,
-    };
-    sheet.dataset.dragging = "true";
-    try {
-      grip.setPointerCapture(event.pointerId);
-    } catch (error) {
-      /* pointer capture is an optimisation, not a requirement */
-    }
-    event.preventDefault();
-  });
-
-  grip.addEventListener("pointermove", (event) => {
-    if (!drag) return;
-    const heights =
-      instance.sheetHeights || snapHeights(sheetHeightAvailable(instance));
-    const now = performance.now();
-    const elapsed = Math.max(8, now - drag.lastAt);
-    drag.velocity = (event.clientY - drag.lastY) / elapsed;
-    drag.lastY = event.clientY;
-    drag.lastAt = now;
-    const height = drag.startHeight - (event.clientY - drag.startY);
-    sheet.style.height = `${Math.max(
-      heights.peek,
-      Math.min(heights.full, height),
-    )}px`;
-  });
-
-  const finish = (event) => {
-    if (!drag) return;
-    const heights =
-      instance.sheetHeights || snapHeights(sheetHeightAvailable(instance));
-    const settled = settleSnap(
-      sheet.getBoundingClientRect().height,
-      heights,
-      drag.velocity,
-    );
-    drag = null;
-    delete sheet.dataset.dragging;
-    // A height the driver chose outranks the plan pane's default of "half".
-    instance.sheetTouched = true;
-    try {
-      grip.releasePointerCapture(event.pointerId);
-    } catch (error) {
-      /* already released */
-    }
-    paintSheet(instance, ui, settled);
-  };
-
-  grip.addEventListener("pointerup", finish);
-  grip.addEventListener("pointercancel", finish);
-}
-
 function applyFocus(map, instance, payload) {
   const focus = payload.focus || {};
   const key = JSON.stringify(focus);
@@ -384,16 +385,13 @@ function applyFocus(map, instance, payload) {
     // left five pixels of usable map, and MapLibre answered by fitting the whole
     // world: the first trip planned in a session came up at zoom -0.25 with the
     // centre on the equator. Set the padding first, then fit into what is left.
-    const sheetPad =
-      instance.sheetHeights && instance.sheetSnap
-        ? instance.sheetHeights[instance.sheetSnap] + 12
-        : 120;
+    const sheetPad = instance.sheetHeight ? instance.sheetHeight + 12 : 120;
     const room = Math.max(0, (map.getCanvas().clientHeight || 0) - 48);
     const bottom = Math.min(sheetPad, Math.floor(room * 0.5));
     map.setPadding({ top: 0, bottom, left: 0, right: 0 });
     console.info(
       "MappyMakey map: fitting the route",
-      JSON.stringify({ bottom, canvasHeight: room + 48, snap: instance.sheetSnap }),
+      JSON.stringify({ bottom, canvasHeight: room + 48, sheet: instance.sheetHeight }),
     );
     map.fitBounds(focus.bounds, {
       // Only the margins: the sheet is already accounted for in the padding.

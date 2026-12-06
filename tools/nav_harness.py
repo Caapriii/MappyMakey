@@ -93,6 +93,7 @@ def route():
 STUBS = """
   window.__spoken = [];
   window.__wakeRequests = 0;
+  window.__geoRequests = 0;
   Object.defineProperty(window, "SpeechSynthesisUtterance", {
     configurable: true,
     value: function (text) { this.text = text; },
@@ -114,14 +115,23 @@ STUBS = """
       },
     },
   });
-  Object.defineProperty(navigator, "geolocation", {
-    configurable: true,
-    value: {
-      watchPosition(success) { window.__fixSink = success; return 7; },
-      clearWatch() { window.__fixSink = null; },
-    },
-  });
   window.__triggers = [];
+  // The island is mounted in a shadow root (see page_html), exactly as Streamlit
+  // mounts it, so a test that wants the HUD has to walk the boundaries too.
+  window.__q = (selector) => {
+    const walk = (root) => {
+      const hit = root.querySelector(selector);
+      if (hit) return hit;
+      for (const element of root.querySelectorAll("*")) {
+        if (element.shadowRoot) {
+          const found = walk(element.shadowRoot);
+          if (found) return found;
+        }
+      }
+      return null;
+    };
+    return walk(document);
+  };
   window.__fix = (lat, lon, speed) => {
     if (!window.__fixSink) throw new Error("no geolocation watch is running");
     window.__fixSink({
@@ -138,7 +148,7 @@ STUBS = """
   // The HUD, as a driver would read it: the big distance, the instruction under
   // it, the "then" line, and the sheet's own numbers.
   window.__nav = () => {
-    const pick = (role) => document.querySelector('[data-role="' + role + '"]');
+    const pick = (role) => window.__q('[data-role="' + role + '"]');
     const text = (role) => {
       const el = pick(role);
       return el && !el.hidden ? el.textContent : "";
@@ -160,6 +170,32 @@ STUBS = """
 """
 
 
+# Geolocation is generated rather than written into STUBS because the one-shot fix
+# that fills the start field has to answer with a *position*, and the harness's own
+# route constants are what make that position meaningful here.
+GEO_STUB = f"""
+  Object.defineProperty(navigator, "geolocation", {{
+    configurable: true,
+    value: {{
+      // Asked for as soon as the panel opens: this is where "Current location"
+      // gets its coordinates, and why the check can count the request.
+      getCurrentPosition(success) {{
+        window.__geoRequests += 1;
+        success({{
+          coords: {{
+            latitude: {LAT0}, longitude: {LON},
+            accuracy: 8, heading: null, speed: null,
+          }},
+          timestamp: Date.now(),
+        }});
+      }},
+      watchPosition(success) {{ window.__fixSink = success; return 7; }},
+      clearWatch() {{ window.__fixSink = null; }},
+    }},
+  }});
+"""
+
+
 def page_html():
     """The harness page: real island markup, real styles, stubbed devices."""
     trip = route()
@@ -174,7 +210,10 @@ def page_html():
             plan_inputs.stored_inputs(
                 {
                     plan_inputs.INPUTS_KEY: {
-                        "start": "Sinoville",
+                        # No start: the harness opens as a first-time visitor, so
+                        # the island fills it from the (stubbed) device — the
+                        # behaviour a phone actually sees.
+                        "start": "",
                         "destination": "Saldanha",
                         "tank_size": 60,
                         "economy_km_per_l": 12.0,
@@ -192,21 +231,32 @@ def page_html():
 <head>
 <meta charset="utf-8">
 <title>MappyMakey follow-loop harness</title>
-<style>{map_view.component_css()}</style>
 </head>
 <body style="margin:0;background:#000">
 <div id="host" style="width:430px;height:900px"></div>
 <!-- The island's own markup, as markup rather than a string: what a browser
      sees here is exactly what Streamlit mounts. -->
 <template id="island">{map_view._MAP_HTML}</template>
-<script>{STUBS}</script>
+<script>{STUBS}{GEO_STUB}</script>
 <script type="module">
   import mount from "./bundle.mjs";
-  document.getElementById("host").innerHTML =
-    document.getElementById("island").innerHTML;
+  const host = document.getElementById("host");
+  // A shadow root, because that is how Streamlit mounts a component. The styles
+  // belong inside it, and a click that crosses the boundary arrives at `document`
+  // retargeted to `host` — a harness in the light DOM passes tests the app fails,
+  // which is exactly what the suggestions popover did.
+  const shadow = host.attachShadow({{ mode: "open" }});
+  const styles = document.createElement("style");
+  styles.textContent = {json.dumps(map_view.component_css())};
+  shadow.append(styles);
+  // A ShadowRoot has no insertAdjacentHTML: parse into a plain node, move the
+  // children in.
+  const parsed = document.createElement("div");
+  parsed.innerHTML = document.getElementById("island").innerHTML;
+  shadow.append(...parsed.childNodes);
   mount({{
     data: {json.dumps(payload)},
-    parentElement: document.getElementById("host"),
+    parentElement: shadow,
     setTriggerValue: (name, value) => window.__triggers.push({{ name, value }}),
   }});
   window.__mounted = true;

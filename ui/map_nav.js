@@ -33,6 +33,21 @@ const ICON_TARGET =
   'stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7"/>' +
   '<circle cx="12" cy="12" r="2.4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>';
 
+// The mute button is the state, never the action: guidance starts muted, and a
+// driver glancing at the rail should read what the phone is *doing*, not what
+// tapping it would undo.
+function paintMute(ui, instance) {
+  if (!ui.mute) return;
+  const muted = Boolean(instance.muted);
+  ui.mute.innerHTML = muted ? ICON_MUTED : ICON_SOUND;
+  ui.mute.dataset.active = muted ? "true" : "false";
+  ui.mute.setAttribute("aria-pressed", muted ? "false" : "true");
+  ui.mute.setAttribute(
+    "aria-label",
+    muted ? "Turn voice guidance on" : "Mute voice guidance",
+  );
+}
+
 function glyphSvg(kind) {
   const path = TURN_GLYPHS[kind] || TURN_GLYPHS.straight;
   // Static strings only: nothing here is ever built from payload text.
@@ -545,6 +560,8 @@ function startNavigation(instance, ui) {
   setNav(ui, { instruction: "Waiting for GPS…" });
   setThen(ui, "");
   keepAwake(instance);
+  // The top of the screen is the next turn's now, not the trip planner's.
+  drawSuggest(instance, ui);
 
   instance.watchId = navigator.geolocation.watchPosition(
     (fix) => onFix(instance, ui, fix),
@@ -624,6 +641,8 @@ function stopNavigation(instance, ui) {
   setNav(ui, {});
   setThen(ui, "");
   updateStats(instance, ui);
+  // Planning again, so the trip planner gets its corner back.
+  drawSuggest(instance, ui);
   if ("speechSynthesis" in window) window.speechSynthesis.cancel();
 }
 
