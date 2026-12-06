@@ -40,6 +40,7 @@ unchecked against reality.
 | [0027](0027-the-map-that-was-300-pixels-tall.md) | A CSS specificity tie made the map 300 px tall in the harness |
 | [0028](0028-six-things-the-screen-was-getting-wrong.md) | Arrow for the driver, piles with counts, reduced motion, where-you-are, an honest rail, landscape |
 | [0029](0029-which-channel-announces-the-turn.md) | Which channel announces the turn: the live region is gated on the app's own voice |
+| [0030](0030-pause-cards-screen-and-corner.md) | Pause before cancel, cards that clamp to the map, the whole screen for the map, a credit dot in the corner |
 
 ## Navigation correctness
 

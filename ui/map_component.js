@@ -189,6 +189,9 @@ function redraw(instance, ui, payload, setTriggerValue) {
     setThen(ui, "");
   }
   if (ui.start) ui.start.hidden = instance.coordinates.length < 2;
+  // One place decides what the action row offers, so the sheet's own draw and the
+  // drive's own transitions cannot disagree about it (ADR 0030).
+  paintControls(instance, ui);
 }
 
 export default function (component) {
@@ -210,6 +213,7 @@ export default function (component) {
     speedValue: root.querySelector('[data-role="speed-value"]'),
     start: root.querySelector('[data-role="start"]'),
     recalc: root.querySelector('[data-role="recalc"]'),
+    cancel: root.querySelector('[data-role="cancel"]'),
     recenter: root.querySelector('[data-role="recenter"]'),
     mute: root.querySelector('[data-role="mute"]'),
     rail: root.querySelector('[data-role="rail"]'),
@@ -264,7 +268,10 @@ export default function (component) {
       nextPointKey: null,
       totalKm: 0,
       totals: {},
+      // Haptic/state anchor: the drive is alive until the driver cancels it.
       navigating: false,
+      // Paused: navigating, but not listening to GPS and not paying for a wake lock.
+      paused: false,
       followCamera: true,
       watchId: null,
       wakeLock: null,
@@ -358,7 +365,7 @@ export default function (component) {
       style: buildStyle(payload.tiles),
       center: [24.5, -29.0],
       zoom: 5,
-      attributionControl: { compact: true },
+      attributionControl: false,
       // Only when the tiles come from our own extract: a public/global tileset
       // has data everywhere, so there would be nothing to constrain to.
       maxBounds: payload.tiles && payload.tiles.self_hosted
@@ -366,6 +373,32 @@ export default function (component) {
         : undefined,
     });
     instance.map = map;
+
+    // The credit is one 28 px dot in the corner that expands when it is asked to,
+    // which is what `compact` is for — added explicitly rather than as a
+    // constructor option, because that option was silently producing the full
+    // 202 px pill here (measured), and a legal credit that eats a fifth of a phone
+    // screen is a legal credit the driver resents.
+    map.addControl(
+      new maplibregl.AttributionControl({ compact: true }),
+      "bottom-right",
+    );
+    // MapLibre's compact form still arrives *expanded* — it adds
+    // `maplibregl-compact-show` the moment the first credit lands, and the measured
+    // result was a 190 px band, not a dot. The island owns the open/closed state:
+    // the dot is the default, the summary button toggles it, and CSS honours
+    // `data-mm-open` rather than MapLibre's class (ADR 0030).
+    const credit = map.getContainer().querySelector(".maplibregl-ctrl-attrib");
+    if (credit) {
+      credit.setAttribute("data-mm-open", "false");
+      const summary = credit.querySelector(".maplibregl-ctrl-attrib-button");
+      if (summary) {
+        summary.addEventListener("click", () => {
+          const open = credit.getAttribute("data-mm-open") === "true";
+          credit.setAttribute("data-mm-open", open ? "false" : "true");
+        });
+      }
+    }
 
     map.on("load", () => {
       installLayers(map);
@@ -442,8 +475,15 @@ export default function (component) {
     });
 
     // Zoom is what decides whether two incidents share a pixel, so the stack
-    // badges and combined cards are recomputed when the view settles.
-    map.on("moveend", () => refreshStacks(map, instance));
+    // badges and combined cards are recomputed when the view settles — and an open
+    // card is shifted back inside if the pan pushed it off the edge.
+    map.on("moveend", () => {
+      refreshStacks(map, instance);
+      if (activeCard) {
+        if (activeCard.setOffset) activeCard.setOffset([0, CARD_OFFSET]);
+        clampCard(map, activeCard);
+      }
+    });
 
     map.on("error", (event) => {
       console.warn(
@@ -479,9 +519,18 @@ export default function (component) {
 
     if (ui.start) {
       ui.start.addEventListener("click", () => {
-        if (instance.navigating) stopNavigation(instance, ui);
-        else startNavigation(instance, ui);
+        // Pause first, cancel second (ADR 0030): the top button is the reversible
+        // one, so a thumb that lands there mid-drive never ends the trip by accident.
+        if (!instance.navigating) startNavigation(instance, ui);
+        else if (instance.paused) resumeNavigation(instance, ui);
+        else pauseNavigation(instance, ui);
       });
+    }
+
+    // Ending a drive is deliberate, so it gets its own button — and it only exists
+    // while the drive is paused, where "I am done" is a decision rather than a fumble.
+    if (ui.cancel) {
+      ui.cancel.addEventListener("click", () => stopNavigation(instance, ui));
     }
 
     // The manual escape hatch: a driver who is lost does not wait for the

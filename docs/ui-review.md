@@ -6,12 +6,12 @@ Every number below was measured by `tools/ui_audit.py`, which is repeatable:
 
 ```bash
 streamlit run app.py                     # with a routing provider configured
-python tools/ui_audit.py                 # 112 checks; PNG + JSON per state in var/ui-audit/
+python tools/ui_audit.py                 # 176 checks; PNG + JSON per state in var/ui-audit/
 ```
 
-Ten states are audited: **plan**, **landscape plan**, **head unit**, **tablet
-portrait**, **vehicle settings open**, **trip planned**, **a closure's card open**,
-**suggestions open**, **driving**, and **landscape driving**.
+Twelve states are audited: **plan**, **landscape plan**, **head unit**, **tablet
+portrait**, **desktop**, **vehicle settings open**, **trip planned**, **a closure's
+card open**, **suggestions open**, **driving**, **paused**, and **landscape driving**.
 
 ## What holds up
 
@@ -66,6 +66,10 @@ portrait**, **vehicle settings open**, **trip planned**, **a closure's card open
 | Status messages were not programmatically determinable (WCAG 4.1.3) | **Decided, not patched** (ADR 0029): `aria-live="polite"` on the turn card and next-point pill **only while the app's own voice is muted**, `off` the moment guidance is unmuted, `aria-atomic` so the card reads as one sentence | `nav_check`: "a muted app announces through the live region" (`polite`) and "the live region stands down once the app can speak" (`off`) |
 | `refreshStacks` was O(n²) per view settle | Grouping moved to **`map_math.stackPoints`**: points bucketed into cells one radius wide, each compared against nine neighbouring cells — expected O(n), pure, and node-tested for correctness *and* for the 400-pile feed | 5 new node tests, including a 1 600-point city feed |
 | Two shapes nobody had measured | **Head unit (1280×480)** and **tablet portrait (768×1024)** are audit states now | 24 more checks, all passing as they stood — the canvas, targets, contrast and chrome all held |
+| "End" ended the trip on one tap, at speed | **Pause first, cancel second** (ADR 0030): Start → Pause → Resume, and Cancel (red) exists only while paused. Pausing releases the GPS watch and the wake lock | `nav_check`: Pause → Resume → Cancel, watch released and re-armed, card says "Paused" |
+| Incident cards ran off the screen | CSS clamps size (`max-height` min(45vh, 320px), scrolls inside), JS measures the rendered card against the map and corrects the popup offset — base offset reapplied per open and on `moveend` | `nav_check`: a card opened at the map's edge stays inside it |
+| A 430 px column on every screen | The page fills the screen; the **island** caps its own text — guidance column ≤ 34rem, sheet ≤ 34rem and centred | `ui_audit`: a 1440×900 desktop state, plus a reading-width check on panel and HUD in every state |
+| The credit was a 202 px band | Compact controls added explicitly, open/closed state owned by the island (`data-mm-open`), resting state a 22 px dot in the corner; rail moved 34 px up | `nav_check` + `ui_audit`: credit ≤ 40 px wide, in the corner, not intersecting the rail |
 
 
 ## Still open

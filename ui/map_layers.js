@@ -41,6 +41,11 @@ let activeCard = null;
 // both. Slightly under the incident dot's own 48 px ring: at this distance the
 // rings overlap, so the top one owns every tap.
 const STACK_PX = 16;
+// The card's own offset above the dot, and the margin it must keep from the map's
+// edge. Both are reapplied per open: a correction earned at one edge must not
+// follow the card to the next dot (ADR 0030).
+const CARD_OFFSET = 18;
+const CARD_MARGIN = 8;
 // The self-hosted extract covers South Africa (docs/tiles.md). Panning past its
 // edge used to fill the screen with the style's default grey, which reads as a
 // rendering bug; constraining the camera keeps the map where the data is.
@@ -171,6 +176,33 @@ function markerElement(kind, extra, color) {
   return element;
 }
 
+// MapLibre places a card at its marker with a fixed offset, which near an edge
+// puts it off the map — unreadable, and (because the tip points away) unreachable.
+// Measure it and shift it back inside by correcting the popup's own offset. The
+// base offset is reapplied by the caller, so this is a correction, never a state.
+function clampCard(map, popup) {
+  if (!map || !popup || typeof popup.getElement !== "function") return;
+  const element = popup.getElement();
+  if (!element) return;
+  const box = element.getBoundingClientRect();
+  const frame = map.getContainer().getBoundingClientRect();
+  let dx = 0;
+  let dy = 0;
+  if (box.left < frame.left + CARD_MARGIN) {
+    dx = frame.left + CARD_MARGIN - box.left;
+  } else if (box.right > frame.right - CARD_MARGIN) {
+    dx = frame.right - CARD_MARGIN - box.right;
+  }
+  if (box.top < frame.top + CARD_MARGIN) {
+    dy = frame.top + CARD_MARGIN - box.top;
+  } else if (box.bottom > frame.bottom - CARD_MARGIN) {
+    dy = frame.bottom - CARD_MARGIN - box.bottom;
+  }
+  if (!dx && !dy) return;
+  const offset = popup.getOffset ? popup.getOffset() : { x: 0, y: CARD_OFFSET };
+  popup.setOffset([offset.x + dx, offset.y + dy]);
+}
+
 // The driver's own position, drawn as an arrow rather than a circle: a white-ringed
 // blue circle is exactly what a congestion incident looks like, and congestion is
 // the most common incident on a busy route. Inline SVG for the same reason the rail
@@ -198,7 +230,7 @@ function addPoint(map, position, kind, options) {
 
   if (html) {
     const popup = new maplibregl.Popup({
-      offset: 18,
+      offset: CARD_OFFSET,
       maxWidth: "320px",
       // Closing is done explicitly (see installIncidentTaps): a tap on an incident's
       // road stretch *is* a map click, so MapLibre's own closeOnClick would shut the
@@ -222,7 +254,11 @@ function addPoint(map, position, kind, options) {
       if (activeCard && activeCard !== popup) activeCard.remove();
       activeCard = popup;
       popup.setLngLat(marker.getLngLat());
+      // Back to the neutral position first: the correction the last open needed at
+      // one edge must not be inherited by this one.
+      if (popup.setOffset) popup.setOffset([0, CARD_OFFSET]);
       if (!popup.isOpen()) popup.addTo(map);
+      clampCard(map, popup);
     };
     popup.on("close", () => {
       if (activeCard === popup) activeCard = null;

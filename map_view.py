@@ -214,6 +214,7 @@ _MAP_HTML = """
                 <div class="mm-sheet__actions" data-role="sheet-actions">
                     <button type="button" data-role="edit" hidden>Edit trip</button>
                     <button type="button" data-role="recalc" hidden>Recalculate</button>
+                    <button type="button" data-role="cancel" hidden>Cancel</button>
                     <button type="button" data-role="start" hidden>Start navigation</button>
                 </div>
                 <!-- The trip's own totals (fuel, stops) sit below the actions:

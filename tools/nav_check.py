@@ -196,10 +196,23 @@ def drive_incident_taps(page, check):
         credit["credit"] is not None and credit["credit"][1] <= floor,
         True,
     )
-    check(
-        "and it keeps clear of the rail",
+    # The rail sits above the credit, so these two must not overlap — vertical
+    # separation is the design, not horizontal (ADR 0030).
+    overlaps = (
         credit["credit"] is not None
-        and (credit["rail"] is None or credit["credit"][3] <= credit["rail"][2]),
+        and credit["rail"] is not None
+        and credit["credit"][0] < credit["rail"][1]
+        and credit["credit"][1] > credit["rail"][0]
+        and credit["credit"][2] < credit["rail"][3]
+        and credit["credit"][3] > credit["rail"][2]
+    )
+    check("and it does not sit under the rail", overlaps, False)
+    # A dot in the corner, not a 202 px band across the map's bottom edge (ADR 0030).
+    check(
+        "the map's credit is a dot, and sits in the corner",
+        credit["credit"] is not None
+        and credit["credit"][3] - credit["credit"][2] <= 40
+        and credit["map"][3] - credit["credit"][3] <= 24,
         True,
     )
 
@@ -240,6 +253,43 @@ def drive_incident_taps(page, check):
         {"sel": ".mm-dot--incident"},
     )
     check("the dot still opens the same card", "Closed for repairs" in still, True)
+
+    # The card has to stay readable where the driver can see it. Pan so the dot sits
+    # by an edge, tap it there, and the island has to pull the card back inside
+    # (ADR 0030) rather than let it hang off the map.
+    page.evaluate(
+        "() => window.__q('.mm-map').__mmInstance.map.panBy([-170, 0],"
+        " { duration: 0 })"
+    )
+    page.wait_for_timeout(400)
+    edge = page.evaluate(
+        """() => {
+          const root = window.__q(".mm-map");
+          const map = root.__mmInstance.map;
+          const point = map.project(root.__mmInstance.markers.incidents[0]
+            .getLngLat());
+          return [Math.round(point.x), Math.round(point.y)];
+        }"""
+    )
+    tap(edge)
+    inside = page.evaluate(
+        """() => {
+          const card = window.__q(".maplibregl-popup");
+          const map = window.__q(".mm-map");
+          if (!card || !map) return null;
+          const a = card.getBoundingClientRect();
+          const b = map.getBoundingClientRect();
+          return [a.left >= b.left - 1, a.right <= b.right + 1,
+                  a.top >= b.top - 1, a.bottom <= b.bottom + 1];
+        }"""
+    )
+    check("a card opened at the edge stays inside the map", inside, [True] * 4)
+    # Back to where the rest of the checks expect to be.
+    page.evaluate(
+        "() => window.__q('.mm-map').__mmInstance.map.panBy([170, 0],"
+        " { duration: 0 })"
+    )
+    page.wait_for_timeout(400)
 
     # A pile. Two reports on one junction draw as two dots on one pixel, and the
     # top one owns every tap, so the lower one is unreachable unless something says
@@ -466,14 +516,59 @@ def drive(page, check):
         "You have arrived at your destination",
     )
 
-    # --- off route, and the trigger it produces ----------------------------
-    page.click('[data-role="start"]')  # stop
-    page.wait_for_timeout(200)
+    # --- pause first, cancel second ---------------------------------------
+    # The top button is the reversible one, so a thumb that lands on it mid-drive
+    # never ends the trip (ADR 0030).
+    check("the driving pill offers Pause", nav["startLabel"], "Pause")
+    check("and no cancel until the drive is paused", nav["cancelHidden"], True)
+    page.click('[data-role="start"]')  # pause
+    page.wait_for_timeout(300)
     nav = page.evaluate("window.__nav()")
-    check("stopping clears the card", nav["hidden"], True)
+    check(
+        "pausing says so, and keeps the drive alive",
+        [nav["instruction"], nav["paused"], nav["hidden"]],
+        ["Paused", True, False],
+    )
+    check(
+        "and offers the way back and the way out",
+        [nav["startLabel"], nav["cancelHidden"]],
+        ["Resume", False],
+    )
+    # A paused drive is not listening: the watch is released, which is the whole
+    # point of pausing on a phone in a cradle.
+    check(
+        "and the GPS watch is released while paused",
+        page.evaluate("window.__fixSink === null"),
+        True,
+    )
+    page.click('[data-role="start"]')  # resume
+    page.wait_for_timeout(300)
+    nav = page.evaluate("window.__nav()")
+    check(
+        "resuming drives again",
+        [nav["startLabel"], nav["paused"], nav["cancelHidden"]],
+        ["Pause", False, True],
+    )
+    check(
+        "and it listens again",
+        page.evaluate("window.__fixSink !== null"),
+        True,
+    )
+    page.click('[data-role="start"]')  # pause once more, then cancel
+    page.wait_for_timeout(200)
+
+    page.click('[data-role="cancel"]')
+    page.wait_for_timeout(300)
+    nav = page.evaluate("window.__nav()")
+    check("cancelling clears the card", nav["hidden"], True)
     check("and puts the plan's ETA back", nav["eta"], "54 min")
     # Planning again, so the trip's paperwork comes back with the map.
     check("and the paperwork comes back", nav["rowsHidden"], False)
+    check(
+        "and the row is planning again",
+        [nav["startLabel"], nav["cancelHidden"]],
+        ["Start navigation", True],
+    )
 
     page.click('[data-role="start"]')  # and start again
     page.wait_for_timeout(300)
@@ -514,7 +609,9 @@ def drive(page, check):
     # --- suggestions are for planning, not for driving ----------------------
     suggest = page.locator('[data-role="suggest"]')
     check("suggestions keep out of a drive's way", suggest.is_hidden(), True)
-    page.click('[data-role="start"]')  # stop: the driver is planning again
+    page.click('[data-role="start"]')  # pause: the driver is done
+    page.wait_for_timeout(200)
+    page.click('[data-role="cancel"]')  # and then ends the drive
     page.wait_for_timeout(300)
     check("and come back when the drive ends", suggest.is_hidden(), False)
 

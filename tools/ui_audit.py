@@ -287,16 +287,34 @@ def audit_state(page, name, check, out):
     if snap["sheet"]:
         inside = snap["sheet"]
         check(
+            f"{name}: the panel keeps a reading width",
+            inside["w"] <= 560,
+            True,
+        )
+        check(
             f"{name}: the map's credit is not under the panel",
             snap["credit"] is None or snap["credit"]["bottom"] <= inside["y"],
             True,
         )
+        # A dot in the corner, not a band: MapLibre's compact form arrives expanded
+        # unless the island owns the state (ADR 0030).
         check(
-            f"{name}: and it keeps clear of the rail",
-            snap["credit"] is None or snap["rail"] is None
-            or snap["credit"]["right"] <= snap["rail"]["x"],
+            f"{name}: the map's credit is a dot",
+            snap["credit"] is None or snap["credit"]["w"] <= 40,
             True,
         )
+        # Vertical separation is the design here, so the test is intersection, not
+        # one-axis order.
+        if snap["credit"] is not None and snap["rail"] is not None:
+            credit = snap["credit"]
+            rail = snap["rail"]
+            overlaps = (
+                credit["y"] < rail["bottom"]
+                and credit["bottom"] > rail["y"]
+                and credit["x"] < rail["right"]
+                and credit["right"] > rail["x"]
+            )
+            check(f"{name}: and it does not sit under the rail", overlaps, False)
         # The guidance column is top-anchored and the panel is bottom-anchored, so a
         # short viewport is where they meet — and the panel paints above the HUD,
         # which would hide the "then" line without anything looking broken.
@@ -304,6 +322,11 @@ def audit_state(page, name, check, out):
             check(
                 f"{name}: the guidance column is not under the panel",
                 snap["hud"]["bottom"] <= inside["y"],
+                True,
+            )
+            check(
+                f"{name}: the guidance column keeps a reading width",
+                snap["hud"]["w"] <= 560,
                 True,
             )
     return snap
@@ -361,6 +384,7 @@ def run(app, out_dir, executable=None, start=(-26.2041, 28.0473), destination="D
         for label, size in (
             ("02b-headunit", {"width": 1280, "height": 480}),
             ("02c-tablet", {"width": 768, "height": 1024}),
+            ("02d-desktop", {"width": 1440, "height": 900}),
         ):
             page.set_viewport_size(size)
             page.wait_for_timeout(2500)
@@ -421,6 +445,12 @@ def run(app, out_dir, executable=None, start=(-26.2041, 28.0473), destination="D
         page.click('[data-role="start"]')
         page.wait_for_timeout(2500)
         audit_state(page, "06-driving", check, out)
+        # Pause mid-drive: the row becomes Resume + Cancel, and the card says so.
+        page.click('[data-role="start"]')
+        page.wait_for_timeout(900)
+        audit_state(page, "06b-paused", check, out)
+        page.click('[data-role="start"]')  # resume, so the landscape state is driving
+        page.wait_for_timeout(1500)
 
         # The one layout nobody has looked at: a phone on its side, or a tablet.
         # The panel is capped at 62% of the *height* and the HUD spans the width, so

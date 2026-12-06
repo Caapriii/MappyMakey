@@ -626,7 +626,7 @@ function updateSpeed(instance, ui, fix) {
   // reading at all, and that is the case worth hiding.
   const known = Number.isFinite(metresPerSecond);
   const kmh = known ? Math.round(metresPerSecond * 3.6) : 0;
-  const show = instance.navigating && known;
+  const show = instance.navigating && !instance.paused && known;
   ui.speed.hidden = !show;
   if (show) ui.speedValue.textContent = String(kmh);
 }
@@ -650,7 +650,7 @@ function onGeoError(instance, ui, error) {
 }
 
 function startNavigation(instance, ui) {
-  if (instance.watchId != null) return;
+  if (instance.navigating) return;
   if (!navigator.geolocation) {
     setNav(ui, {
       instruction: "This browser has no GPS access.",
@@ -660,6 +660,7 @@ function startNavigation(instance, ui) {
   }
 
   instance.navigating = true;
+  instance.paused = false;
   instance.followCamera = true;
   instance.spokenStep = null;
   instance.promptedStep = null;
@@ -677,15 +678,10 @@ function startNavigation(instance, ui) {
   instance.startedAt = Date.now();
   // Re-planning mid-drive is a real want ("not this way"), so the pill is
   // available while navigating, not only when the car has already left the line.
-  if (ui.recalc) ui.recalc.hidden = false;
-  if (ui.start) {
-    ui.start.textContent = "End";
-    ui.start.dataset.active = "true";
-  }
+  paintControls(instance, ui);
   paintRail(instance, ui);
   setNav(ui, { instruction: "Waiting for GPS…" });
   setThen(ui, "");
-  keepAwake(instance);
   // The top of the screen is the next turn's now, not the suggestion box's.
   drawFeedback(instance, ui);
   // And the next thing on the road, before the first fix arrives.
@@ -694,17 +690,70 @@ function startNavigation(instance, ui) {
   // planning paperwork and step out of the way (drawSheet owns that rule).
   drawSheet(instance, ui, instance.payload || {});
 
+  armWatch(instance, ui);
+
+  speak(instance, "Navigation started");
+}
+
+function stopNavigation(instance, ui) {
+  disarmWatch(instance);
+  if (instance.recalcTimer != null) {
+    window.clearTimeout(instance.recalcTimer);
+    instance.recalcTimer = null;
+  }
+  instance.navigating = false;
+  instance.paused = false;
+  instance.offRoute = false;
+  instance.offRouteSince = null;
+  instance.recalcPending = false;
+  // Everything the next Start re-establishes: arrival, prompts and the anchor
+  // on the line all belong to one run of navigation.
+  instance.arrived = false;
+  instance.promptedStep = null;
+  instance.index = null;
+  instance.lastFixAt = 0;
+  instance.startedAt = 0;
+  instance.geoError = null;
+  if (ui.recalc) ui.recalc.hidden = true;
+  if (ui.speed) ui.speed.hidden = true;
+  releaseAwake(instance);
+  // Start, Pause/Resume and Cancel are one decision, painted in one place.
+  paintControls(instance, ui);
+  // Guidance is over: clear the card rather than leaving the last turn on
+  // screen, and put the plan's own numbers back in the sheet.
+  setNav(ui, {});
+  setThen(ui, "");
+  updateStats(instance, ui);
+  // Planning again, so the suggestion box gets its corner back.
+  drawFeedback(instance, ui);
+  // Nothing is coming any more: the next-point pill goes with the card.
+  updateNextPoint(instance, ui);
+  // The trip's own rows come back, because the driver is planning again rather
+  // than driving (drawSheet owns that rule).
+  drawSheet(instance, ui, instance.payload || {});
+  // Guidance is over, so the mute button goes with it; recentre stays if there is
+  // still a position to go back to.
+  paintRail(instance, ui);
+  if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+}
+
+// GPS and a wake lock are a battery bill, and they start and stop together —
+// whether the driver ended the trip or merely paused it (ADR 0030).
+function armWatch(instance, ui) {
+  if (instance.watchId != null) return;
+  if (!navigator.geolocation) return;
   instance.watchId = navigator.geolocation.watchPosition(
     (fix) => onFix(instance, ui, fix),
     (error) => onGeoError(instance, ui, error),
     GEO_OPTIONS,
   );
+  keepAwake(instance);
 
   // The countdown has to tick while the car is stopped, when no fixes arrive,
   // and a fix that stops arriving has to be noticed without one.
   if (instance.ticker != null) window.clearInterval(instance.ticker);
   instance.ticker = window.setInterval(() => {
-    if (!instance.navigating) return;
+    if (!instance.navigating || instance.paused) return;
     if (!instance.position) {
       // A cold start under trees can take half a minute. Saying nothing for
       // that long reads as a frozen app.
@@ -731,11 +780,9 @@ function startNavigation(instance, ui) {
       updateBanner(instance, ui);
     }
   }, 1000);
-
-  speak(instance, "Navigation started");
 }
 
-function stopNavigation(instance, ui) {
+function disarmWatch(instance) {
   if (instance.watchId != null) {
     navigator.geolocation.clearWatch(instance.watchId);
     instance.watchId = null;
@@ -744,44 +791,54 @@ function stopNavigation(instance, ui) {
     window.clearInterval(instance.ticker);
     instance.ticker = null;
   }
-  if (instance.recalcTimer != null) {
-    window.clearTimeout(instance.recalcTimer);
-    instance.recalcTimer = null;
-  }
-  instance.navigating = false;
-  instance.offRoute = false;
-  instance.offRouteSince = null;
-  instance.recalcPending = false;
-  // Everything the next Start re-establishes: arrival, prompts and the anchor
-  // on the line all belong to one run of navigation.
-  instance.arrived = false;
-  instance.promptedStep = null;
-  instance.index = null;
-  instance.lastFixAt = 0;
-  instance.startedAt = 0;
-  instance.geoError = null;
-  if (ui.recalc) ui.recalc.hidden = true;
-  if (ui.speed) ui.speed.hidden = true;
   releaseAwake(instance);
+}
+
+// What the action row offers, in one place: a drive is a small state machine —
+// planning, driving, paused — and every transition paints this rather than editing
+// three buttons from three functions (ADR 0030).
+function paintControls(instance, ui) {
+  const driving = Boolean(instance.navigating);
+  const paused = driving && Boolean(instance.paused);
   if (ui.start) {
-    ui.start.textContent = "Start navigation";
-    delete ui.start.dataset.active;
+    ui.start.textContent = !driving
+      ? "Start navigation"
+      : paused
+        ? "Resume"
+        : "Pause";
+    if (driving && !paused) ui.start.dataset.active = "true";
+    else delete ui.start.dataset.active;
   }
-  // Guidance is over: clear the card rather than leaving the last turn on
-  // screen, and put the plan's own numbers back in the sheet.
-  setNav(ui, {});
+  // Cancel only exists while paused: ending a trip is deliberate, never a wobble
+  // at a hundred kilometres an hour.
+  if (ui.cancel) ui.cancel.hidden = !paused;
+  // Recalculate is a driving action, and a paused drive has nothing to recalculate.
+  if (ui.recalc) ui.recalc.hidden = !(driving && !paused);
+}
+
+// Pause is the reversible stop: the route stays, the last position stays, the dot
+// stays where the car was last seen — and the GPS watch goes with it.
+function pauseNavigation(instance, ui) {
+  if (!instance.navigating || instance.paused) return;
+  instance.paused = true;
+  disarmWatch(instance);
+  setNav(ui, { instruction: "Paused", tone: "info" });
   setThen(ui, "");
-  updateStats(instance, ui);
-  // Planning again, so the suggestion box gets its corner back.
-  drawFeedback(instance, ui);
-  // Nothing is coming any more: the next-point pill goes with the card.
-  updateNextPoint(instance, ui);
-  // The trip's own rows come back, because the driver is planning again rather
-  // than driving (drawSheet owns that rule).
-  drawSheet(instance, ui, instance.payload || {});
-  // Guidance is over, so the mute button goes with it; recentre stays if there is
-  // still a position to go back to.
+  // A speed from a minute ago is not the driver's speed.
+  updateSpeed(instance, ui, null);
+  paintControls(instance, ui);
   paintRail(instance, ui);
-  if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+  speak(instance, "Navigation paused");
+}
+
+function resumeNavigation(instance, ui) {
+  if (!instance.navigating || !instance.paused) return;
+  instance.paused = false;
+  instance.lastFixAt = 0;
+  setNav(ui, { instruction: "Waiting for GPS…" });
+  paintControls(instance, ui);
+  paintRail(instance, ui);
+  armWatch(instance, ui);
+  speak(instance, "Navigation resumed");
 }
 

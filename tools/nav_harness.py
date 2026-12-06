@@ -244,6 +244,24 @@ STUBS = """
       // WCAG 4.1.3: the status region is armed only while the app's own voice is
       // off (ADR 0029), so a test has to be able to read the gate.
       live: nav ? nav.getAttribute("aria-live") : null,
+      // The action row is a small state machine (ADR 0030): planning, driving,
+      // paused. These are the four things it can say.
+      paused: (() => {
+        const root = window.__q(".mm-map");
+        return root && root.__mmInstance ? root.__mmInstance.paused : null;
+      })(),
+      startLabel: (() => {
+        const button = pick("start");
+        return button && !button.hidden ? button.textContent : "";
+      })(),
+      cancelHidden: (() => {
+        const button = pick("cancel");
+        return button ? button.hidden : null;
+      })(),
+      recalcHidden: (() => {
+        const button = pick("recalc");
+        return button ? button.hidden : null;
+      })(),
       rowsHidden: rows ? rows.hidden : null,
       titleHidden: title ? title.hidden : null,
       sheetHeight: (() => {

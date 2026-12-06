@@ -195,7 +195,8 @@ current speed when the fix reports one. Examples come from a real Pretoria→Cap
 
 Below the map, the panel leads with the answer — the ETA in green (`14 h 22 min`), then
 `1464 km · arrive 08:11`, then the pills: `Start navigation` in the accent colour before a drive,
-`Recalculate` and a red `End` during one. It is fixed rather than draggable (**ADR 0020**): sized to
+`Pause` and `Recalculate` during one, and — once paused — `Resume` beside a red `Cancel`, so ending a
+trip is never one stray thumb away (**ADR 0030**). It is fixed rather than draggable (**ADR 0020**): sized to
 what it is showing, docked to the bottom, and it does not move, so the ETA and the buttons are always
 in the same place. The trip's totals and the incident rows scroll inside it while planning, and step
 out of the way once the drive starts (**ADR 0022**) — the next thing on the road is on the map, not
@@ -216,7 +217,7 @@ prompts, arrival, the off-route countdown and the recalculate trigger:
 
 ```bash
 python tools/nav_harness.py --serve          # then poke window.__fix() by hand
-python tools/nav_check.py                    # 87 checks, no GPS needed
+python tools/nav_check.py                    # 97 checks, no GPS needed
 python tools/nav_check.py --cdp http://127.0.0.1:9222   # drive the visible window instead
 python tools/pwa_check.py                    # 22 checks: Chrome's own installability verdict
 python tools/ui_audit.py                     # the running app: tap sizes, contrast, geometry
@@ -272,6 +273,7 @@ Decisions are recorded as ADRs, including the ones that *failed* verification.
 | [0027](docs/adr/0027-the-map-that-was-300-pixels-tall.md) | The map was 300 px tall in the harness because `.maplibregl-map` tied on specificity with `.mm-map__canvas` and won on document order: out-specify it, and watch the panel's height instead of sampling it |
 | [0028](docs/adr/0028-six-things-the-screen-was-getting-wrong.md) | The driver's dot is an arrow (it was the same blue circle as congestion), a pile of incidents is one card with a count, motion respects `prefers-reduced-motion`, the first screen shows where you are, the rail offers only what it can do, and landscape gets the whole width |
 | [0029](docs/adr/0029-which-channel-announces-the-turn.md) | Which channel announces the turn: `aria-live` on the card and pill only while the app's own voice is muted, so the two never speak at once (closes WCAG 4.1.3) |
+| [0030](docs/adr/0030-pause-cards-screen-and-corner.md) | A drive pauses before it can be cancelled (Cancel only exists while paused, and pause releases the GPS watch); cards clamp to the map instead of running off it; the page is as wide as the screen; the map credit is a corner dot that expands |
 
 Decision records also have a [thematic index](docs/adr/README.md).
 
@@ -280,7 +282,7 @@ Decision records also have a [thematic index](docs/adr/README.md).
 ## Testing
 
 **404 Python tests + 57 JavaScript tests, no network access, ~8 seconds.** On top of those, two
-browser suites that need a real Chromium: 87 follow-loop checks (`tools/nav_check.py`) and 22
+browser suites that need a real Chromium: 97 follow-loop checks (`tools/nav_check.py`) and 22
 installability checks (`tools/pwa_check.py`). `tools/ui_audit.py` is the third: it drives the
 *running* app and measures what the screen is made of — hit sizes, WCAG contrast, clipped text,
 and whether the floating chrome has given way to the panel (see `docs/ui-review.md`).

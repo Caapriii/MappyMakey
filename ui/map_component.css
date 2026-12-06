@@ -61,6 +61,9 @@
   align-items: flex-start;
   gap: 0.4rem;
   pointer-events: none;
+  /* The map is as wide as the screen now, and a 1 600 px guidance card is a wall.
+     The column keeps its reading width and stays where a thumb is (ADR 0030). */
+  max-width: min(100%, 34rem);
 }
 
 .mm-nav {
@@ -201,7 +204,11 @@
 .mm-rail {
   position: absolute;
   right: calc(var(--mm-gutter) + var(--mm-safe-right));
-  bottom: calc(var(--mm-gutter) + var(--mm-safe-bottom) + var(--mm-lift, 0px));
+  /* Above the map's credit, which owns the corner (ADR 0030). 34 px is the credit
+     dot plus its margin: two things cannot both be bottom-right. */
+  bottom: calc(
+    var(--mm-gutter) + var(--mm-safe-bottom) + var(--mm-lift, 0px) + 34px
+  );
   z-index: 3;
   display: flex;
   flex-direction: column;
@@ -601,6 +608,11 @@
   z-index: 4;
   display: flex;
   flex-direction: column;
+  /* On a phone this fills the width; on a 1 600 px screen a full-width panel is a
+     band, so it keeps a reading width and centres itself (ADR 0030). */
+  max-width: 34rem;
+  margin-left: auto;
+  margin-right: auto;
   /* Tall enough for the trip and the form, short enough to leave road on screen.
      The cap is what a long list of status rows scrolls inside. */
   max-height: 62%;
@@ -930,6 +942,14 @@
   font-size: var(--mm-font-small);
 }
 
+/* While paused the row offers two decisions: go on, or stop for good. The primary
+   is the reversible one; cancel is the loud red one, and it only exists then. */
+.mm-sheet__actions button[data-role="cancel"] {
+  background: var(--mm-danger);
+  border-color: transparent;
+  color: var(--mm-hud-text);
+}
+
 /* Edit is the way back to the form, so it is the quietest of the pills: the
    trip's own actions keep the weight. */
 .mm-sheet__actions button[data-role="edit"] {
@@ -983,22 +1003,57 @@
    were under the panel — on screen, unreadable, and untappable. Lifted by the
    same measured amount as the rail (the island sets --mm-lift).
 
-   The margin is the rail's own width plus three gutters: at one gutter less the
-   pill's right edge landed 6 px inside the rail's buttons, so the ⓘ and the
-   recentre button touched corners. Two elements cannot both own a corner. */
+   It is one small dot in the corner now, expanding only when asked (the island
+   adds the control with `compact: true` explicitly, because the constructor option
+   was still producing the full 202 px pill). The rail sits above it. */
 .mm-map .maplibregl-ctrl-bottom-right {
   bottom: var(--mm-lift, 0px);
+  right: 0;
 }
 
+.mm-map .maplibregl-ctrl-attrib,
 .mm-map .maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib {
-  margin-right: calc(var(--mm-tap) + 3 * var(--mm-gutter));
+  margin: 0 0.35rem 0.35rem 0;
+}
+
+/* Collapsed: a 22 px dot. Expanded: narrow enough to fit a phone, readable. */
+.mm-map .maplibregl-ctrl-attrib.maplibregl-compact {
+  min-height: 22px;
+  border-radius: var(--mm-radius-pill);
+}
+
+.mm-map .maplibregl-ctrl-attrib.maplibregl-compact .maplibregl-ctrl-attrib-inner {
+  font-size: 0.7rem;
+  line-height: 1.35;
+  max-width: min(19rem, calc(100vw - 4rem));
+}
+
+/* Collapsed by default, opened by the summary button. MapLibre's compact form
+   arrives already expanded (`compact-show` is added when the first credit lands),
+   which measured as a 190 px band; the island sets `data-mm-open` instead and CSS
+   honours that, so the dot is the resting state (ADR 0030). */
+.mm-map .maplibregl-ctrl-attrib.maplibregl-compact:not([data-mm-open="true"])
+  .maplibregl-ctrl-attrib-inner {
+  display: none;
+}
+
+.mm-map .maplibregl-ctrl-attrib-button {
+  width: 22px;
+  height: 22px;
+  background-size: 14px;
 }
 
 /* Popups. The island is mounted in a shadow root, so Streamlit's dark-theme
    text colour was inheriting into MapLibre's white popup panel: light text on
    a light background. Paint both explicitly instead of inheriting anything. */
 .maplibregl-popup-content {
-  max-width: 320px;
+  max-width: min(320px, calc(100vw - 3rem));
+  /* A long incident (a list of roads, several reports) used to run off the top or
+     the bottom of the screen and become unreadable — the card is clamped and
+     scrolls instead (ADR 0030). */
+  max-height: min(45vh, 320px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 0.7rem 0.8rem;
   border-radius: var(--mm-radius);
   border: 1px solid var(--mm-border);
