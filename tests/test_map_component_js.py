@@ -15,6 +15,10 @@ import map_view
 
 UI_DIR = Path(map_view.__file__).resolve().parent / "ui"
 
+DECLARATION = re.compile(
+    r"^(?:const|let|function|class)\s+([A-Za-z_$][\w$]*)"
+)
+
 MATH_FUNCTIONS = (
     "toRadians",
     "haversineKm",
@@ -51,11 +55,51 @@ def test_the_component_carries_both_halves_in_one_module():
     assert "<div class=\"mm-map\">" in map_view._MAP_HTML
 
 
+def test_no_top_level_name_is_declared_twice_across_the_island():
+    """One module scope, five files: a repeated name silently shadows the other.
+
+    The island is concatenated, so this is the failure mode the split invites —
+    and it is invisible to Python, because the browser simply throws a SyntaxError
+    and the map never appears.
+    """
+    seen = {}
+    duplicates = []
+    for name in map_view.ISLAND_JS:
+        text = (UI_DIR / name).read_text(encoding="utf-8")
+        for line in text.splitlines():
+            match = DECLARATION.match(line)
+            if not match:
+                continue
+            declared = match.group(1).split(",")[0].strip()
+            if declared in seen:
+                duplicates.append(f"{declared} in {seen[declared]} and {name}")
+            else:
+                seen[declared] = name
+    assert duplicates == [], f"top-level names declared twice: {duplicates}"
+
+
+def test_every_island_file_is_composed_exactly_once():
+    js = map_view.component_js()
+
+    for name in map_view.ISLAND_JS:
+        assert (UI_DIR / name).exists(), f"{name} is composed but missing"
+    # The bundle is the files, in order, and nothing else.
+    expected = "\n".join(
+        (UI_DIR / name).read_text(encoding="utf-8") for name in map_view.ISLAND_JS
+    )
+    assert js == expected
+
+
 def test_the_maths_is_not_also_defined_in_the_component():
-    component = (UI_DIR / "map_component.js").read_text(encoding="utf-8")
+    others = {
+        name: (UI_DIR / name).read_text(encoding="utf-8")
+        for name in map_view.ISLAND_JS
+        if name != "map_math.js"
+    }
 
     for name in MATH_FUNCTIONS:
-        assert f"function {name}(" not in component, f"{name} is defined twice"
+        for filename, text in others.items():
+            assert f"function {name}(" not in text, f"{name} is defined twice ({filename})"
 
 
 def test_every_maths_function_is_exported_for_the_node_tests():

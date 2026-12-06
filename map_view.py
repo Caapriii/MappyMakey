@@ -11,6 +11,17 @@ import streamlit as st
 
 UI_DIR = Path(__file__).resolve().parent / "ui"
 
+# The island is composed in this order. Maths first (it is the tested half and
+# nothing in it depends on the DOM), then the map, the sheet, the follow loop, and
+# the mount last so `export default` is the module's entry point.
+ISLAND_JS = (
+    "map_math.js",
+    "map_layers.js",
+    "map_sheet.js",
+    "map_nav.js",
+    "map_component.js",
+)
+
 # Where the basemap comes from. The default is the public Protomaps mirror we
 # develop against; point MAPPYMAKEY_TILES_URL at a self-hosted extract (see
 # docs/tiles.md) to stop depending on someone else's bucket.
@@ -151,17 +162,22 @@ _MAP_HTML = """
 """
 
 def component_js():
-    """The island's module: pure maths first, then the DOM/MapLibre half.
+    """The island's module: pure maths first, then map, sheet, nav, and the mount.
 
     Concatenated rather than imported. Streamlit loads this as its own module,
     where a relative ``import "./map_math.js"`` cannot resolve — the only base
     URL available is the CDN. One module scope also means the ``export`` keywords
     in map_math.js are simply inert at runtime, while still making the file
     importable by ``node --test``.
+
+    One scope is why the order matters and why the split is by *declaration*:
+    functions hoist, so they can be called from any file, but a top-level ``const``
+    is evaluated where it stands. `tests/test_map_component_js.py` fails on a
+    duplicate top-level name, because that is a silent shadow rather than an error.
     """
     return "\n".join(
         (UI_DIR / name).read_text(encoding="utf-8")
-        for name in ("map_math.js", "map_component.js")
+        for name in ISLAND_JS
     )
 
 
