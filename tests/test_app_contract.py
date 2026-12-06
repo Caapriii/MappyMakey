@@ -42,17 +42,28 @@ def _stations():
     ]
 
 
-def test_the_form_still_answers_to_every_key_it_shipped_with():
+def test_the_page_has_nothing_above_the_map():
+    """The whole point of ADR 0013 phase 3.
+
+    The form, the vehicle settings and the plan button all moved into the island's
+    sheet, so the page is the map and nothing else. If a widget comes back here it
+    has also come back as a reason to scroll before reaching the map.
+    """
     app = _app()
     app.run()
 
     assert [str(exception.value) for exception in app.exception] == []
-    assert app.radio(key="economy-unit").value == "km/L"
-    assert app.number_input(key="economy-value").value > 0
-    assert app.selectbox(key="alternatives-radius").value == 5.0
-    assert app.checkbox(key="show-incidents").value is True
-    assert app.checkbox(key="avoid-blocked").value is True
-    assert app.button(key="plan-route") is not None
+    for widgets in (
+        app.text_input,
+        app.number_input,
+        app.radio,
+        app.selectbox,
+        app.checkbox,
+        app.button,
+        app.expander,
+        app.error,
+    ):
+        assert len(widgets) == 0, f"the page still renders {widgets}"
 
 
 def test_first_load_installs_the_session_defaults():
@@ -62,6 +73,31 @@ def test_first_load_installs_the_session_defaults():
     assert [str(exception.value) for exception in app.exception] == []
     assert app.session_state["route_revision"] == 0
     assert app.session_state["selected_route_stop_id"] is None
+    # Nothing has been planned, so there is nothing to echo back yet.
+    assert "route" not in app.session_state
+
+
+def _plan_request(app, **overrides):
+    """What the sheet's Plan button sends, without needing a browser.
+
+    The handler parks the request in session state, so seeding it is exactly what
+    a trigger does — no test-only hook in the app.
+    """
+    request = {
+        "id": "contract",
+        "seq": app.session_state.get("_seq", 0) + 1,
+        "start": "Sinoville",
+        "destination": "Saldanha",
+        "tank": 10,
+        "economy": 12.0,
+        "unit": "km/L",
+        "radius": 5.0,
+        "incidents": True,
+        "avoid": True,
+    }
+    request.update(overrides)
+    app.session_state["_seq"] = request["seq"]
+    app.session_state["plan-request"] = request
 
 
 def test_a_second_plan_starts_from_the_new_tank_not_the_cached_route():
@@ -71,9 +107,9 @@ def test_a_second_plan_starts_from_the_new_tank_not_the_cached_route():
     with (
         patch("routing.geocode", side_effect=[(0.0, 0.0), (0.0, 2.0)]),
         patch("routing.get_route", return_value=_routed()),
-        patch("Garages.stations_along_route", return_value=_stations()),
+        patch("stations.stations_along_route", return_value=_stations()),
         patch(
-            "Garages.get_fuel_station_details",
+            "station_details.get_fuel_station_details",
             return_value=[
                 {
                     "station_found": True,
@@ -84,11 +120,8 @@ def test_a_second_plan_starts_from_the_new_tank_not_the_cached_route():
         ),
         patch("incidents.fetch_incidents", return_value=[]),
     ):
+        _plan_request(app)
         app.run()
-        app.text_input[0].set_value("Sinoville")
-        app.text_input[1].set_value("Saldanha")
-        app.number_input[0].set_value(10)
-        app.button(key="plan-route").click().run()
 
         assert [str(exception.value) for exception in app.exception] == []
         assert [stop["name"] for stop in app.session_state["route"]["stops"]] == [
@@ -97,8 +130,8 @@ def test_a_second_plan_starts_from_the_new_tank_not_the_cached_route():
         ]
 
         # A 30 L tank at the default 12 km/L covers the whole 240 km trip.
-        app.number_input[0].set_value(30)
-        app.button(key="plan-route").click().run()
+        _plan_request(app, tank=30)
+        app.run()
 
     assert [str(exception.value) for exception in app.exception] == []
     assert app.session_state["route"]["stops"] == []

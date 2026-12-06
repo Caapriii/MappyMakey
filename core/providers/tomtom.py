@@ -18,6 +18,8 @@ import os
 import requests
 
 from incidents import BLOCKING_CATEGORIES
+from .. import http
+from .. import parallel
 from .base import ProviderUnavailable, timed
 from .ors import ORSRoutingProvider
 
@@ -162,7 +164,7 @@ class TomTomRoutingProvider:
         response = timed(
             self.name,
             "routing",
-            lambda: requests.post(
+            lambda: http.post(
                 ROUTING_URL,
                 headers=_headers("routes"),
                 json=body,
@@ -274,7 +276,7 @@ class TomTomPlacesProvider:
         response = timed(
             self.name,
             "places_suggest",
-            lambda: requests.post(
+            lambda: http.post(
                 SUGGEST_URL,
                 headers=_headers("results"),
                 json={"query": str(text)},
@@ -316,7 +318,7 @@ class TomTomPlacesProvider:
         response = timed(
             self.name,
             "places_details",
-            lambda: requests.get(
+            lambda: http.get(
                 f"{DETAILS_URL}/{kind}/{identifier}",
                 headers=_headers("position"),
                 timeout=TIMEOUT_S,
@@ -342,12 +344,12 @@ class TomTomTrafficProvider:
             "{incidents{type,geometry{type,coordinates},"
             "properties{id,iconCategory,magnitudeOfDelay,delay,from,to}}}"
         )
-        found, seen = [], set()
-        for bbox in boxes:
+
+        def fetch(bbox):
             response = timed(
                 self.name,
                 "traffic_incidents",
-                lambda bbox=bbox: requests.get(
+                lambda: http.get(
                     INCIDENTS_URL,
                     headers={"TomTom-Api-Key": api_key()},
                     params={
@@ -361,7 +363,18 @@ class TomTomTrafficProvider:
                 plan_id=plan_id,
             )
             _raise(response, "TomTom traffic incidents")
-            for incident in response.json().get("incidents") or []:
+            return response.json().get("incidents") or []
+
+        # One box per ~180 km of corridor, eight of them; in series that was
+        # 4.6 s of a 21 s plan (ADR 0019).
+        results = parallel.pmap(fetch, boxes)
+        found, seen = [], set()
+        for result in results:
+            if isinstance(result, BaseException):
+                # Same contract as before: a refused box loses the incident
+                # layer, which the caller already reports and carries on from.
+                raise result
+            for incident in result:
                 item = _incident(incident)
                 if item and item["id"] not in seen:
                     seen.add(item["id"])
@@ -388,13 +401,22 @@ def _corridor_boxes(points, limit=MAX_CORRIDOR_BOXES):
 
 
 def _incident(incident):
-    """Map one TomTom incident into the engine's normalised shape."""
+    """Map one TomTom incident into the engine's normalised shape.
+
+    ``geometry`` is usually a ``LineString`` of the stretch of road affected, and
+    the request has already paid for it, so it is kept: the client draws it as a
+    line. ``lat``/``lon`` stay the midpoint, because that is what anchors the
+    popup and what the merge and the corridor filter measure.
+    """
     properties = incident.get("properties") or {}
     geometry = incident.get("geometry") or {}
     coordinates = geometry.get("coordinates") or []
     if not coordinates:
         return None
+    line = None
     if geometry.get("type") == "LineString":
+        # TomTom sends [lon, lat]; the engine stores (lat, lon) everywhere.
+        line = [(float(lat), float(lon)) for lon, lat in coordinates]
         lon, lat = coordinates[len(coordinates) // 2]
     else:  # a Point geometry is the pair itself, not a list of pairs
         lon, lat = coordinates
@@ -424,4 +446,6 @@ def _incident(incident):
         # turns "roadworks" into "roadworks, +12 min" (ADR 0004 territory).
         "delay_s": float(properties.get("delay") or 0.0),
         "magnitude": properties.get("magnitudeOfDelay"),
+        # The surveyed road stretch, or None for a point-only incident.
+        "line": line,
     }

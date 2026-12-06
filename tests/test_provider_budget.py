@@ -8,8 +8,9 @@ from unittest.mock import patch
 
 import pytest
 
-import Garages
-from Garages import _chunk_points, stations_along_route
+import fuel_planner
+import stations
+from stations import _chunk_points, stations_along_route
 from incidents import INCIDENT_AVOID_PASSES
 
 
@@ -37,8 +38,8 @@ def test_corridor_costs_one_request_per_chunk_and_nothing_more():
     """Budget: 1 station request per 250 km of route."""
     points = _line_km(1_300)
 
-    chunks = _chunk_points(points, Garages.CORRIDOR_CHUNK_KM)
-    with patch("Garages.fuel_along_route", return_value=[]) as search:
+    chunks = _chunk_points(points, stations.CORRIDOR_CHUNK_KM)
+    with patch("stations.fuel_along_route", return_value=[]) as search:
         stations_along_route(points)
 
     assert len(chunks) == 6
@@ -48,7 +49,7 @@ def test_corridor_costs_one_request_per_chunk_and_nothing_more():
 def test_station_parsing_stays_linear_in_chunk_count():
     """A long route must not re-scan stations per chunk."""
     points = _line_km(1_300)
-    chunks = _chunk_points(points, Garages.CORRIDOR_CHUNK_KM)
+    chunks = _chunk_points(points, stations.CORRIDOR_CHUNK_KM)
 
     # Each chunk overlaps the previous one by a single point, never more.
     for earlier, later in zip(chunks, chunks[1:]):
@@ -65,8 +66,8 @@ def test_planning_with_supplied_stations_makes_no_station_requests():
     points = _line_km(150)
     stations = [_station("Only", 75 / 111.19492664455873)]
 
-    with patch("Garages.fuel_along_route") as search:
-        plan = Garages.plan_fuel_stops(points, 100.0, stations=stations)
+    with patch("stations.fuel_along_route") as search:
+        plan = fuel_planner.plan_fuel_stops(points, 100.0, stations=stations)
 
     search.assert_not_called()
     assert [stop["name"] for stop in plan["stops"]] == ["Only"]
@@ -74,5 +75,5 @@ def test_planning_with_supplied_stations_makes_no_station_requests():
 
 def test_provider_timeouts_are_bounded():
     """No provider call may hang a request thread indefinitely."""
-    assert Garages.CORRIDOR_TIME_BUDGET_S <= 120
-    assert Garages.GEOAPIFY_TIMEOUT[1] <= 60
+    assert stations.CORRIDOR_TIME_BUDGET_S <= 120
+    assert stations.GEOAPIFY_TIMEOUT[1] <= 60

@@ -44,6 +44,10 @@ and `station_view.py` (markup, plus the picker component registered like
 `trip_planning.py` (placement, merge, detour, recalculation, the plan pipeline),
 `form_view.py`, `route_view.py`, `stop_view.py`.
 
+> Amended later: `route_view.py` has since been deleted — the trip's headline,
+> actions and rows are the island's sheet now, built by `sheet_model.py`
+> (ADR 0013).
+
 ## Evidence
 
 | Check | Before | After |

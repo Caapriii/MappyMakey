@@ -88,7 +88,7 @@ def test_community_feed_still_reads_its_own_source(monkeypatch):
     def explode(*args, **kwargs):
         raise requests.RequestException("feed down")
 
-    monkeypatch.setattr("incidents.requests.get", explode)
+    monkeypatch.setattr("core.http.get", explode)
 
     with pytest.raises(requests.RequestException):
         incidents.fetch_incidents()

@@ -1,7 +1,7 @@
 """Framework-free engine behind MappyMakey.
 
 This package is the importable core: routing, fuel planning, live incidents,
-map links and (later) safety scoring. It deliberately has **no Streamlit
+safety scoring and provider accounting. It deliberately has **no Streamlit
 dependency**, so the same code can serve the Streamlit console, a FastAPI
 backend, or plain scripts.
 
@@ -21,14 +21,10 @@ from alternatives import (
     snap_stops_to_route,
     station_key,
 )
-from Garages import (
-    cumulative_km,
-    get_fuel_station_details,
-    haversine_km,
-    nearest_route_position,
-    plan_fuel_stops,
-    stations_along_route,
-)
+from fuel_planner import plan_fuel_stops
+from geo import cumulative_km, haversine_km, nearest_route_position
+from station_details import get_fuel_station_details
+from stations import stations_along_route
 from incidents import (
     BLOCKING_CATEGORIES,
     INCIDENT_AVOID_PASSES,
@@ -48,7 +44,6 @@ from incidents import (
     resolve_landmarks,
     snap_corridor,
 )
-from links import MAX_TRIP_WAYPOINTS, station_url, trip_url
 from routing import (
     AVOID_MAX_ROUTE_KM,
     RoutePointUnreachable,
@@ -121,10 +116,8 @@ __all__ = [
     "get_routing_provider",
     "get_places_provider",
     "get_traffic_provider",
-    # links
-    "MAX_TRIP_WAYPOINTS",
-    "station_url",
-    "trip_url",
+    # links: deliberately nothing. The trip is navigated in the app now, so
+    # there is no external directions URL to build (ADR 0015).
     # safety
     "SafetyCell",
     "SafetyProvider",

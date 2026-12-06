@@ -87,8 +87,12 @@ def _get(url, params, endpoint, unit_kind="request", headers=None):
     started = time.perf_counter()
     response = requests.get(
         url,
-        params={"key": API_KEY, **params},
-        headers={**HEADERS, **(headers or {})},
+        params=params,
+        # The key goes in a header, not the query string: every proxy, log and
+        # Referer along the way records a URL. core/providers/tomtom.py sends
+        # `TomTom-Api-Key` already, so this is the same authenticated call with
+        # nothing to leak — this spike was the last place putting it in a URL.
+        headers={**HEADERS, "TomTom-Api-Key": API_KEY, **(headers or {})},
         timeout=TIMEOUT,
     )
     body = response.content
@@ -97,13 +101,13 @@ def _get(url, params, endpoint, unit_kind="request", headers=None):
 
 
 def _post(url, payload, endpoint, params=None, unit_kind="route", attributes=None):
-    headers = dict(HEADERS)
+    headers = {**HEADERS, "TomTom-Api-Key": API_KEY}
     if attributes:
         headers["Attributes"] = attributes
     started = time.perf_counter()
     response = requests.post(
         url,
-        params={"key": API_KEY, **(params or {})},
+        params=params or {},
         json=payload,
         headers=headers,
         timeout=TIMEOUT,

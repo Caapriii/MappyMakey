@@ -1,0 +1,9 @@
+{
+  "//": "Lets `node --test ui/tests` treat ui/*.js as ES modules. The island itself is never bundled; map_view.py concatenates map_math.js and map_component.js into one module for the browser.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "//": "Same major as .nvmrc and the CI matrix; tools/node.sh downloads exactly this release for local runs.",
+    "node": ">=22.11.0 <23"
+  }
+}

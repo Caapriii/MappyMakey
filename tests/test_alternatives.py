@@ -13,7 +13,7 @@ from alternatives import (
     station_key,
 )
 
-from Garages import RANGE_TOLERANCE_KM
+from fuel_planner import RANGE_TOLERANCE_KM
 
 KM_PER_DEGREE_LON = 111.19492664455873
 

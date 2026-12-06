@@ -8,5 +8,10 @@ __pycache__/
 *.pyc
 .pytest_cache/
 var/
-# Scratch API dumps (raw provider responses; reproducible, sometimes megabytes)
+# Scratch API dumps (raw provider responses; reproducible, sometimes megabytes).
+# They belong in var/, but one at the root is how this rule came about.
 Payload.txt
+# Image/PDF conversions that land in the working directory instead of /tmp.
+# `pathlib` (3.5 MB of PostScript from ImageMagick) was one.
+*.ps
+*.pdf

@@ -1,4 +1,26 @@
+[theme]
+# The map is dark; the page was light, so the app looked like two products
+# stitched together. One base theme fixes that without touching any widget.
+base = "dark"
+# Streamlit's default accent is red, which reads as destructive on the one
+# button that plans a trip. This is the island's accent (ui/tokens.css), so the
+# page and the map agree on what "primary" looks like.
+primaryColor = "#4ea1ff"
+
+[browser]
+# Streamlit's client reports usage to a webhook by default; it was the only
+# third-party request the island's page made after the libraries were vendored
+# (ADR 0018). This app plans trips with metered keys — it has no business
+# phoning home about them.
+gatherUsageStats = false
+
 [server]
 # Bind to localhost so the app (and the API keys it uses) aren't reachable
 # from the local network. Change to "0.0.0.0" only if you add authentication.
 address = "127.0.0.1"
+
+# Serves ./static at /app/static, which is how the island gets its vendored
+# MapLibre/pmtiles/basemaps: same origin, no CDN, so no third party can change
+# the code the unsandboxed island runs (ADR 0018). The files are pinned and
+# checksummed by tools/vendor_ui.py.
+enableStaticServing = true

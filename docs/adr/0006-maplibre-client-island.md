@@ -63,10 +63,43 @@ was in this list until 2026-12-02: the routers were already returning a sentence
 maneuver and `_steps()` was discarding it, so the banner now reads "Turn right onto
 the R513 · 2 km in" · offline PMTiles beyond browser caching · desktop layout.
 
+### Popups are ours, not MapLibre's
+
+`Marker.setPopup()` looks like the obvious way to bind a card, and it is a trap.
+Read against the build we actually load (maplibre-gl 6.20), verified 2026-12-04:
+
+- `setPopup()` **never sets the popup's position**. Only the marker's own click
+  path does, via `togglePopup()`. So opening a card from `mouseenter` — the hover
+  behaviour we wanted — called `addTo(map)` on a popup with no `lngLat`, and
+  nothing appeared.
+- That click path is driven by the **map's** click handler
+  (`this._popup && (t === n || n.contains(t)) && this.togglePopup()`), and it
+  only *toggles*. So a click opened the card and the popup's own `closeOnClick`
+  shut it again; the click that finally stuck was the second one of a double
+  click, which also zoomed the map.
+
+The island therefore positions and opens cards itself: `setLngLat(marker)` then
+`addTo(map)`, with the dot consuming `click`, `dblclick` and a tap read from
+`pointerdown`/`pointerup` (mobile browsers do not reliably synthesise `click`
+inside a map container). Opening is idempotent rather than a toggle, one card is
+open at a time, and a marker removed by a replan takes its card with it — the
+marker→popup pairing lives in a `WeakMap` so nothing leaks.
+
+The dot also accepts a 34 px target for an 18 px face (`::after` inset), because
+a hover that requires pixel accuracy reads as "hover doesn't work". That extra
+area is a `::after` on the marker element, **not** a `position` change: MapLibre
+styles that same element `.maplibregl-marker { position: absolute; top: 0;
+left: 0 }` and moves it with a transform, so setting `position: relative` there
+returns every dot to normal flow and they pile into columns instead of sitting on
+their coordinates. The hit area only works because the dot is already the
+containing block.
+
 ## Consequences
 
 - **Payload logic is testable, the island is not.** There is no JS test harness;
-  the mitigation is that the island holds as little logic as possible.
+  the mitigation is that the island holds as little logic as possible, and that
+  where it must hold some — popup interaction — the behaviour was checked against
+  the vendor build's source rather than assumed.
 - **Streamlit 1.67 is now load-bearing.** `st.components.v2` is new; upgrading it
   is a deliberate act, not a patch bump.
 - **A phone in a car needs HTTPS.** `127.0.0.1` is a secure context, `192.168.x.x`

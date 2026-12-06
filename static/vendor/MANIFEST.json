@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "files": [
+    {
+      "package": "@protomaps/basemaps",
+      "version": "5.7.2",
+      "file": "basemaps.mjs",
+      "sha256": "9d6ee63bee82fd4af79bedaaab538f904341b35fbc1f6254b86166aa4ee24cf1",
+      "bytes": 38226
+    },
+    {
+      "package": "fflate",
+      "version": "0.8.2",
+      "file": "fflate.mjs",
+      "sha256": "8cc1f687e0159e977addb6b85e274dbd11e622cf151f4fcb7b85d49622ea43e7",
+      "bytes": 89198
+    },
+    {
+      "package": "maplibre-gl",
+      "version": "6.20.0",
+      "file": "maplibre-gl-worker.mjs",
+      "sha256": "03106a5a6e0cff7d459d36f6ca0c3fdea15cfcacec85b5ad19370a49512de598",
+      "bytes": 556631
+    },
+    {
+      "package": "maplibre-gl",
+      "version": "6.20.0",
+      "file": "maplibre-gl.css",
+      "sha256": "a90798a1953017790e590f7e1bd35ff103a8a4263972cb47290b78adf86f8c20",
+      "bytes": 71596
+    },
+    {
+      "package": "maplibre-gl",
+      "version": "6.20.0",
+      "file": "maplibre-gl.mjs",
+      "sha256": "3e7652abcc851c11130c2cf8420466a6406fa21005b7dead60c3cbd822daf5f9",
+      "bytes": 1120720
+    },
+    {
+      "package": "pmtiles",
+      "version": "4.5.0",
+      "file": "pmtiles.mjs",
+      "sha256": "b28463748bcee9338ac97f8c5d12a7a111bc8fef2bc7641fc3b9189dadbfec91",
+      "bytes": 14888
+    }
+  ]
+}

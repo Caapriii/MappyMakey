@@ -17,6 +17,14 @@ EARTH_RADIUS_KM = 6371.0088
 KM_PER_DEGREE_LAT = 111.32
 CIRCLE_STEPS = 72
 
+# The island reads this payload and nothing else, so the shape is a contract
+# between Python and JavaScript (ADR 0013). Bump this whenever a field is
+# removed or its meaning changes; adding a field does not need a bump, because
+# the client is written to tolerate what it does not know.
+# v3: `plan` (the sheet's own trip form, ADR 0013 phase 3) — the island edits
+# the trip now, so the payload carries the inputs as well as the result.
+PAYLOAD_SCHEMA_VERSION = 3
+
 
 def lnglat(point):
     """GeoJSON ``[lng, lat]`` from a ``(lat, lon)`` tuple or a station dict.
@@ -162,17 +170,29 @@ def alternative_features(alternatives, html_of, hovered_id=None):
 
 
 def incident_features(incidents, color_of, html_of, exact_tier):
-    """Marker payloads for live incidents; imprecise ones render dashed."""
+    """Marker payloads for live incidents, plus the road stretch when known.
+
+    A vendor incident carries the surveyed ``LineString`` of the road it affects,
+    so it is drawn as a line; an incident that only has a point keeps just its
+    dot. ``lat``/``lon`` are always present because they anchor the popup.
+    """
     features = []
     for incident in incidents or ():
         if incident.get("lat") is None or incident.get("lon") is None:
             continue
+        line = incident.get("line") or []
         features.append(
             {
                 "lat": float(incident["lat"]),
                 "lon": float(incident["lon"]),
                 "color": color_of(incident),
                 "solid": incident.get("tier") == exact_tier,
+                # 0 (unknown) to 4 (long queues): the client widens the line.
+                "magnitude": float(incident.get("magnitude") or 0.0),
+                # GeoJSON order, and only when there is a stretch to draw.
+                "line": (
+                    [lnglat(point) for point in line] if len(line) >= 2 else None
+                ),
                 "html": html_of(incident) if html_of else "",
             }
         )
@@ -254,20 +274,43 @@ def build_payload(
     hovered_alternative_id=None,
     alternatives_radius_km=None,
     radius_center=None,
+    sheet=None,
+    plan=None,
+    frame_px=0,
     mode="plan",
 ):
     """Assemble the JSON-serialisable payload the island renders.
+
+    ``frame_px`` is the height the page has given the island (Streamlit's
+    component height). The island fills that frame or the visible screen,
+    whichever is smaller, so a page that reserves room below the map for
+    something else (the open stop's panel) does not have to be guessed at from
+    the inside — see ADR 0017.
+
+    ``plan`` is the sheet's plan pane: the current inputs plus anything the last
+    attempt refused (ADR 0013 phase 3). It is sent even when a route exists, so
+    the sheet can always be flipped back to editing without a round trip.
 
     ``mode`` is ``"plan"`` for the trip view; the follow view reuses the same
     payload because the client already holds the route geometry and the
     manoeuvre table it needs to walk.
     """
+    frame_px = int(frame_px or 0)
     if not route:
-        return {"mode": mode, "empty": True}
+        return {
+            "mode": mode,
+            "schema_version": PAYLOAD_SCHEMA_VERSION,
+            "empty": True,
+            "frame_px": frame_px,
+            # Without a route the plan pane is the whole sheet, and it is the
+            # only thing on the screen: the shell is the map plus this form.
+            **({"plan": plan} if plan else {}),
+        }
 
     points = route.get("points") or []
     payload = {
         "mode": mode,
+        "schema_version": PAYLOAD_SCHEMA_VERSION,
         "line": line_geojson(points),
         "start": _endpoint(route.get("start"), "Start"),
         "end": _endpoint(route.get("end"), "Destination"),
@@ -287,6 +330,7 @@ def build_payload(
             "duration_h": float(route.get("duration_h") or 0.0),
         },
         "focus": {"bounds": bounds_of(points)},
+        "frame_px": frame_px,
     }
 
     failure = fuel_failure_payload(
@@ -310,6 +354,14 @@ def build_payload(
             "center": lnglat(radius_center),
             "zoom": radius_zoom(alternatives_radius_km),
         }
+
+    if sheet:
+        # The bottom sheet's content, built in Python so the sheet and the page
+        # cannot say different things (ADR 0013, phase 2).
+        payload["sheet"] = sheet
+
+    if plan:
+        payload["plan"] = plan
 
     return payload
 

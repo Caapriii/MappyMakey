@@ -3,21 +3,20 @@ from unittest.mock import Mock, patch
 import pytest
 import requests
 
-from Garages import (
+from fuel_planner import MIN_STOP_GAP_KM, plan_fuel_stops
+from geo import cumulative_km, nearest_route_position, nearest_route_positions
+from station_details import get_fuel_station_details
+from stations import (
+    CORRIDOR_CHUNK_KM,
     CORRIDOR_TIME_BUDGET_S,
     FALLBACK_STATION_LIMIT,
     GEOAPIFY_MAX_ATTEMPTS,
-    MIN_STOP_GAP_KM,
+    _chunk_points,
     _station_from_feature,
-    cumulative_km,
     fuel_along_route,
     fuel_stations_within_radius,
-    get_fuel_station_details,
     merge_duplicate_stations,
     nearest_fuel_stations,
-    nearest_route_position,
-    nearest_route_positions,
-    plan_fuel_stops,
     stations_along_route,
 )
 
@@ -25,7 +24,7 @@ from Garages import (
 def test_short_route_needs_no_fuel_stop():
     points = [(0.0, 0.0), (0.0, 0.5)]
 
-    with patch("Garages.fuel_along_route") as fuel_search:
+    with patch("stations.fuel_along_route") as fuel_search:
         plan = plan_fuel_stops(points, range_km=100.0)
 
     assert plan == {
@@ -45,7 +44,7 @@ def test_only_reachable_route_stations_are_selected():
         {"name": "Late", "lat": 0.0, "lon": 2.1},
     ]
 
-    with patch("Garages.fuel_along_route", return_value=stations):
+    with patch("stations.fuel_along_route", return_value=stations):
         plan = plan_fuel_stops(points, range_km=100.0)
 
     assert [stop["name"] for stop in plan["stops"]] == [
@@ -66,8 +65,8 @@ def test_fuel_gap_returns_reachable_prefix_and_nearest_stations():
     ]
 
     with (
-        patch("Garages.fuel_along_route", return_value=stations),
-        patch("Garages.nearest_fuel_stations", return_value=nearby) as nearest,
+        patch("stations.fuel_along_route", return_value=stations),
+        patch("stations.nearest_fuel_stations", return_value=nearby) as nearest,
     ):
         plan = plan_fuel_stops(points, range_km=100.0)
 
@@ -101,8 +100,8 @@ def test_nearest_route_station_fills_gap_when_corridor_search_misses_it():
     ]
 
     with (
-        patch("Garages.fuel_along_route", return_value=stations),
-        patch("Garages.nearest_fuel_stations", return_value=nearby) as nearest,
+        patch("stations.fuel_along_route", return_value=stations),
+        patch("stations.nearest_fuel_stations", return_value=nearby) as nearest,
     ):
         plan = plan_fuel_stops(points, range_km=100.0)
 
@@ -124,8 +123,8 @@ def test_boundary_tolerance_never_exceeds_full_tank_range():
     ]
 
     with (
-        patch("Garages.fuel_along_route", return_value=stations),
-        patch("Garages.nearest_fuel_stations", return_value=nearby),
+        patch("stations.fuel_along_route", return_value=stations),
+        patch("stations.nearest_fuel_stations", return_value=nearby),
     ):
         plan = plan_fuel_stops(points, range_km=100.0, reserve=0.0)
 
@@ -133,7 +132,7 @@ def test_boundary_tolerance_never_exceeds_full_tank_range():
     assert plan["failure"] is not None
 
 
-@patch("Garages.requests.post")
+@patch("core.http.post")
 def test_fuel_search_paginates_beyond_first_500_results(mock_post):
     first_page = [
         {
@@ -165,7 +164,7 @@ def test_fuel_search_paginates_beyond_first_500_results(mock_post):
         responses.append(response)
     mock_post.side_effect = responses
 
-    with patch("Garages.GEOAPIFY_API_KEY", "test-key"):
+    with patch("stations.GEOAPIFY_API_KEY", "test-key"):
         stations = fuel_along_route([(0.0, 0.0), (0.0, 1.0)])
 
     assert len(stations) == 501
@@ -174,54 +173,54 @@ def test_fuel_search_paginates_beyond_first_500_results(mock_post):
     ] == [0, 500]
 
 
-@patch("Garages.requests.post")
+@patch("core.http.post")
 def test_geoapify_request_retries_after_a_read_timeout(mock_post, monkeypatch):
-    monkeypatch.setattr("Garages.GEOAPIFY_RETRY_BACKOFF_S", 0)
+    monkeypatch.setattr("stations.GEOAPIFY_RETRY_BACKOFF_S", 0)
     response = Mock()
     response.json.return_value = {"features": []}
     mock_post.side_effect = [requests.Timeout("read timed out"), response]
 
-    with patch("Garages.GEOAPIFY_API_KEY", "test-key"):
+    with patch("stations.GEOAPIFY_API_KEY", "test-key"):
         stations = fuel_along_route([(0.0, 0.0), (0.0, 1.0)])
 
     assert stations == []
     assert mock_post.call_count == 2
 
 
-@patch("Garages.requests.post")
+@patch("core.http.post")
 def test_geoapify_request_retries_a_server_error(mock_post, monkeypatch):
-    monkeypatch.setattr("Garages.GEOAPIFY_RETRY_BACKOFF_S", 0)
+    monkeypatch.setattr("stations.GEOAPIFY_RETRY_BACKOFF_S", 0)
     healthy = Mock()
     healthy.json.return_value = {"features": []}
     mock_post.side_effect = [Mock(status_code=503), healthy]
 
-    with patch("Garages.GEOAPIFY_API_KEY", "test-key"):
+    with patch("stations.GEOAPIFY_API_KEY", "test-key"):
         stations = fuel_along_route([(0.0, 0.0), (0.0, 1.0)])
 
     assert stations == []
     assert mock_post.call_count == 2
 
 
-@patch("Garages.requests.post")
+@patch("core.http.post")
 def test_geoapify_request_does_not_retry_a_client_error(mock_post, monkeypatch):
-    monkeypatch.setattr("Garages.GEOAPIFY_RETRY_BACKOFF_S", 0)
+    monkeypatch.setattr("stations.GEOAPIFY_RETRY_BACKOFF_S", 0)
     rejected = Mock()
     rejected.raise_for_status.side_effect = requests.HTTPError("400 Client Error")
     mock_post.return_value = rejected
 
-    with patch("Garages.GEOAPIFY_API_KEY", "test-key"):
+    with patch("stations.GEOAPIFY_API_KEY", "test-key"):
         with pytest.raises(requests.HTTPError):
             fuel_along_route([(0.0, 0.0), (0.0, 1.0)])
 
     assert mock_post.call_count == 1
 
 
-@patch("Garages.requests.post")
+@patch("core.http.post")
 def test_geoapify_request_gives_up_after_the_last_attempt(mock_post, monkeypatch):
-    monkeypatch.setattr("Garages.GEOAPIFY_RETRY_BACKOFF_S", 0)
+    monkeypatch.setattr("stations.GEOAPIFY_RETRY_BACKOFF_S", 0)
     mock_post.side_effect = requests.Timeout("read timed out")
 
-    with patch("Garages.GEOAPIFY_API_KEY", "test-key"):
+    with patch("stations.GEOAPIFY_API_KEY", "test-key"):
         with pytest.raises(requests.Timeout) as error:
             fuel_along_route([(0.0, 0.0), (0.0, 1.0)])
 
@@ -229,11 +228,11 @@ def test_geoapify_request_gives_up_after_the_last_attempt(mock_post, monkeypatch
     assert "did not answer" in str(error.value)
 
 
-@patch("Garages.requests.post")
+@patch("core.http.post")
 def test_nearest_fuel_search_uses_proximity_bias(mock_post):
     mock_post.return_value.json.return_value = {"features": []}
 
-    with patch("Garages.GEOAPIFY_API_KEY", "test-key"):
+    with patch("stations.GEOAPIFY_API_KEY", "test-key"):
         stations = nearest_fuel_stations((2.0, 3.0))
 
     assert stations == []
@@ -245,7 +244,7 @@ def test_nearest_fuel_search_uses_proximity_bias(mock_post):
     }
 
 
-@patch("Garages.requests.post")
+@patch("core.http.post")
 def test_fuel_search_returns_all_stations_inside_the_radius(mock_post):
     mock_post.return_value.json.return_value = {
         "features": [
@@ -268,7 +267,7 @@ def test_fuel_search_returns_all_stations_inside_the_radius(mock_post):
         ]
     }
 
-    with patch("Garages.GEOAPIFY_API_KEY", "test-key"):
+    with patch("stations.GEOAPIFY_API_KEY", "test-key"):
         stations = fuel_stations_within_radius((0.0, 0.0))
 
     assert [station["name"] for station in stations] == ["Inside"]
@@ -287,7 +286,7 @@ def test_fuel_search_returns_all_stations_inside_the_radius(mock_post):
     }
 
 
-@patch("Garages.requests.post")
+@patch("core.http.post")
 def test_radius_search_paginates_until_all_results_are_loaded(mock_post):
     first_page = [
         {
@@ -325,7 +324,7 @@ def test_radius_search_paginates_until_all_results_are_loaded(mock_post):
         responses.append(response)
     mock_post.side_effect = responses
 
-    with patch("Garages.GEOAPIFY_API_KEY", "test-key"):
+    with patch("stations.GEOAPIFY_API_KEY", "test-key"):
         stations = fuel_stations_within_radius((0.0, 0.0))
 
     assert len(stations) == 501
@@ -334,12 +333,12 @@ def test_radius_search_paginates_until_all_results_are_loaded(mock_post):
     ] == [0, 500]
 
 
-@patch("Garages.requests.post")
+@patch("core.http.post")
 def test_fuel_search_uses_encoded_polyline6(mock_post):
     points = [(38.5, -120.2), (40.7, -120.95), (43.252, -126.453)]
     mock_post.return_value.json.return_value = {"features": []}
 
-    with patch("Garages.GEOAPIFY_API_KEY", "test-key"):
+    with patch("stations.GEOAPIFY_API_KEY", "test-key"):
         assert fuel_along_route(points) == []
 
     assert mock_post.call_args.kwargs["headers"] == {"x-api-key": "test-key"}
@@ -422,8 +421,8 @@ def test_station_tags_and_nearby_features_are_kept_distinct():
     }
 
     with (
-        patch("Garages.GEOAPIFY_API_KEY", "test-key"),
-        patch("Garages.requests.post", return_value=response) as post,
+        patch("stations.GEOAPIFY_API_KEY", "test-key"),
+        patch("core.http.post", return_value=response) as post,
     ):
         details = get_fuel_station_details([station])[0]
 
@@ -465,8 +464,8 @@ def test_missing_osm_tags_remain_unmapped():
     }
 
     with (
-        patch("Garages.GEOAPIFY_API_KEY", "test-key"),
-        patch("Garages.requests.post", return_value=response),
+        patch("stations.GEOAPIFY_API_KEY", "test-key"),
+        patch("core.http.post", return_value=response),
     ):
         details = get_fuel_station_details([station])[0]
 
@@ -493,8 +492,8 @@ def test_geoapify_fuel_feature_can_supply_missing_station_tags():
     }
 
     with (
-        patch("Garages.GEOAPIFY_API_KEY", "test-key"),
-        patch("Garages.requests.post", return_value=response),
+        patch("stations.GEOAPIFY_API_KEY", "test-key"),
+        patch("core.http.post", return_value=response),
     ):
         details = get_fuel_station_details([station])[0]
 
@@ -503,7 +502,7 @@ def test_geoapify_fuel_feature_can_supply_missing_station_tags():
 
 
 def test_empty_station_list_does_not_call_geoapify():
-    with patch("Garages.requests.post") as post:
+    with patch("core.http.post") as post:
         assert get_fuel_station_details([]) == []
 
     post.assert_not_called()
@@ -534,7 +533,7 @@ def test_planner_prefers_a_station_that_hugs_the_route():
         _fuel_station("Hugs the route", 72.0, offset_km=0.3),
     ]
 
-    with patch("Garages.fuel_along_route", return_value=stations):
+    with patch("stations.fuel_along_route", return_value=stations):
         plan = plan_fuel_stops(_planner_points(), range_km=100.0)
 
     assert [stop["name"] for stop in plan["stops"]] == ["Hugs the route"]
@@ -547,7 +546,7 @@ def test_planner_prefers_the_station_closest_to_target_when_both_hug_the_route()
         _fuel_station("Late hugger", 79.0, offset_km=0.5),
     ]
 
-    with patch("Garages.fuel_along_route", return_value=stations):
+    with patch("stations.fuel_along_route", return_value=stations):
         plan = plan_fuel_stops(_planner_points(), range_km=100.0)
 
     assert [stop["name"] for stop in plan["stops"]] == ["Late hugger"]
@@ -556,7 +555,7 @@ def test_planner_prefers_the_station_closest_to_target_when_both_hug_the_route()
 def test_planner_still_uses_an_off_corridor_station_when_none_hug_the_route():
     stations = [_fuel_station("Off corridor", 79.0, offset_km=4.5)]
 
-    with patch("Garages.fuel_along_route", return_value=stations):
+    with patch("stations.fuel_along_route", return_value=stations):
         plan = plan_fuel_stops(_planner_points(), range_km=100.0)
 
     assert [stop["name"] for stop in plan["stops"]] == ["Off corridor"]
@@ -568,7 +567,7 @@ def test_stations_along_route_searches_in_chunks_and_dedupes():
     second = [_fuel_station("Border", 240.0), _fuel_station("Late", 260.0)]
 
     with patch(
-        "Garages.fuel_along_route",
+        "stations.fuel_along_route",
         side_effect=[first, second],
     ) as search:
         stations = stations_along_route(points)
@@ -580,10 +579,15 @@ def test_stations_along_route_searches_in_chunks_and_dedupes():
 def test_station_search_reports_per_chunk_counts_when_asked():
     points = [(0.0, index * 0.005) for index in range(480)]
     debug = {}
+    chunks = _chunk_points(points, CORRIDOR_CHUNK_KM)
 
     with patch(
-        "Garages.fuel_along_route",
-        side_effect=[[_fuel_station("Border", 240.0)], []],
+        "stations.fuel_along_route",
+        # Keyed on the chunk, not on call order: the chunks are searched at once
+        # (core.parallel), so "the second call" is not a meaningful thing.
+        side_effect=lambda chunk, **kwargs: (
+            [_fuel_station("Border", 240.0)] if chunk[0] == chunks[0][0] else []
+        ),
     ):
         stations_along_route(points, debug=debug)
 
@@ -591,21 +595,26 @@ def test_station_search_reports_per_chunk_counts_when_asked():
 
 
 def test_station_search_keeps_the_chunks_that_answered():
+    """One dead chunk must cost that chunk, not the plan."""
     points = [(0.0, index * 0.005) for index in range(1000)]
+    chunks = _chunk_points(points, CORRIDOR_CHUNK_KM)
+    failing = chunks[1][0]
     debug = {}
 
-    with patch(
-        "Garages.fuel_along_route",
-        side_effect=[
-            [_fuel_station("Border", 240.0)],
-            requests.Timeout("read timed out"),
-            [_fuel_station("Late", 520.0)],
-        ],
-    ):
+    def search(chunk, **kwargs):
+        # Identified by its own geometry: with the chunks in flight together
+        # there is no call order left to key a side_effect off.
+        if chunk[0] == failing:
+            raise requests.Timeout("read timed out")
+        # Distinct positions, or the merge collapses them into one station.
+        start_km = 240.0 + chunk[0][1] * 111.0
+        return [_fuel_station(f"Stop {chunk[0][1]:.1f}", start_km)]
+
+    with patch("stations.fuel_along_route", side_effect=search):
         stations = stations_along_route(points, debug=debug)
 
-    assert [station["name"] for station in stations] == ["Border", "Late"]
-    assert debug["chunks"] == [1, 0, 1]
+    assert len(stations) == len(chunks) - 1
+    assert debug["chunks"].count(0) == 1
     assert len(debug["chunk_errors"]) == 1
     assert "read timed out" in debug["chunk_errors"][0]
 
@@ -614,7 +623,7 @@ def test_station_search_fails_only_when_no_chunk_answered():
     points = [(0.0, index * 0.005) for index in range(1000)]
 
     with patch(
-        "Garages.fuel_along_route",
+        "stations.fuel_along_route",
         side_effect=requests.Timeout("read timed out"),
     ):
         with pytest.raises(requests.Timeout) as error:
@@ -623,25 +632,31 @@ def test_station_search_fails_only_when_no_chunk_answered():
     assert "No part of the fuel-station corridor" in str(error.value)
 
 
-def test_station_search_stops_once_the_time_budget_is_spent(monkeypatch):
+def test_station_search_starts_nothing_once_the_time_budget_is_spent(monkeypatch):
+    """Past the budget, chunks are refused at the start and reported.
+
+    A spent budget used to `break` out of a loop of three; now the chunks are in
+    flight together, so what the budget can still do is stop each chunk from
+    *starting*. That is the behaviour worth pinning, and it is deterministic:
+    a budget of zero is already spent before the first chunk asks.
+    """
+    monkeypatch.setattr("stations.CORRIDOR_TIME_BUDGET_S", 0.0)
     calls = {"count": 0}
 
     def clock():
         calls["count"] += 1
-        return 0.0 if calls["count"] <= 3 else CORRIDOR_TIME_BUDGET_S + 1
+        # `started` is read first; every chunk's look afterwards is past it.
+        return 0.0 if calls["count"] == 1 else 5.0
 
-    monkeypatch.setattr("Garages.time.monotonic", clock)
+    monkeypatch.setattr("stations.time.monotonic", clock)
     points = [(0.0, index * 0.005) for index in range(1000)]
     debug = {}
 
-    with patch(
-        "Garages.fuel_along_route",
-        return_value=[_fuel_station("Border", 240.0)],
-    ) as search:
-        stations = stations_along_route(points, debug=debug)
+    with patch("stations.fuel_along_route") as search:
+        with pytest.raises(requests.Timeout):
+            stations_along_route(points, debug=debug)
 
-    assert search.call_count == 2
-    assert [station["name"] for station in stations] == ["Border"]
+    assert search.call_count == 0
     assert "longer than" in debug["chunk_errors"][0]
 
 
@@ -651,7 +666,7 @@ def test_planner_ignores_stations_that_would_stop_too_soon():
         _fuel_station("Near target", 330.0),
     ]
 
-    with patch("Garages.fuel_along_route", return_value=stations):
+    with patch("stations.fuel_along_route", return_value=stations):
         plan = plan_fuel_stops(_planner_points(400.0), range_km=450.0)
 
     assert [stop["name"] for stop in plan["stops"]] == ["Near target"]
@@ -664,8 +679,8 @@ def test_fallback_ignores_stations_that_would_stop_too_soon():
     ]
 
     with (
-        patch("Garages.fuel_along_route", return_value=[]),
-        patch("Garages.nearest_fuel_stations", return_value=proximity),
+        patch("stations.fuel_along_route", return_value=[]),
+        patch("stations.nearest_fuel_stations", return_value=proximity),
     ):
         plan = plan_fuel_stops(_planner_points(400.0), range_km=450.0)
 
@@ -676,7 +691,7 @@ def test_planner_debug_reports_spacing_and_fallback_usage():
     stations = [_fuel_station("Early", 300.0), _fuel_station("Later", 330.0)]
     debug = {}
 
-    with patch("Garages.fuel_along_route", return_value=stations):
+    with patch("stations.fuel_along_route", return_value=stations):
         plan = plan_fuel_stops(
             _planner_points(400.0),
             range_km=450.0,
@@ -714,7 +729,7 @@ def test_bulk_route_positions_match_the_scalar_version():
 def test_planning_accepts_a_precomputed_station_list():
     stations = [_fuel_station("Provided", 79.0)]
 
-    with patch("Garages.stations_along_route") as search:
+    with patch("stations.stations_along_route") as search:
         plan = plan_fuel_stops(
             _planner_points(),
             range_km=100.0,
@@ -753,7 +768,7 @@ def test_planner_drops_stations_without_a_check_date():
         _fuel_station("Verified", 70.0),
     ]
 
-    with patch("Garages.fuel_along_route", return_value=stations):
+    with patch("stations.fuel_along_route", return_value=stations):
         plan = plan_fuel_stops(_planner_points(150.0), range_km=100.0)
 
     assert [stop["name"] for stop in plan["stops"]] == ["Verified"]
@@ -763,7 +778,7 @@ def test_planner_drops_stations_without_a_check_date():
 def test_planner_falls_back_when_no_station_has_a_check_date():
     stations = [_fuel_station("Unverified", 79.0, check_date=None)]
 
-    with patch("Garages.fuel_along_route", return_value=stations):
+    with patch("stations.fuel_along_route", return_value=stations):
         plan = plan_fuel_stops(_planner_points(150.0), range_km=100.0)
 
     assert [stop["name"] for stop in plan["stops"]] == ["Unverified"]
@@ -878,7 +893,7 @@ def test_station_search_merges_duplicate_records():
         ),
     ]
 
-    with patch("Garages.fuel_along_route", return_value=pair):
+    with patch("stations.fuel_along_route", return_value=pair):
         stations = stations_along_route(points)
 
     assert len(stations) == 1
@@ -909,8 +924,8 @@ def _fuel_details(tags):
     response.json.return_value = {"features": []}
 
     with (
-        patch("Garages.GEOAPIFY_API_KEY", "test-key"),
-        patch("Garages.requests.post", return_value=response),
+        patch("stations.GEOAPIFY_API_KEY", "test-key"),
+        patch("core.http.post", return_value=response),
     ):
         return get_fuel_station_details([station])[0]["fuel_types"]
 

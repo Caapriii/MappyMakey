@@ -1,0 +1,383 @@
+"""Drive the follow loop in a real browser and assert what a driver would see.
+
+Builds the harness page (``tools/nav_harness.py``), serves it, launches headless
+Chromium through Playwright, pushes fixes along the route and reads back the
+banner, the progress readout, the spoken prompts and the recalc trigger.
+
+No OS location is involved: the harness replaces ``navigator.geolocation``, so
+this runs on a machine with no GPS at all. What it cannot cover is how the camera
+and the screen behave on a real drive.
+
+    python tools/nav_check.py
+    python tools/nav_check.py --executable /opt/helium-browser-bin/helium
+    python tools/nav_check.py --cdp http://127.0.0.1:9222
+
+``--cdp`` drives the *visible* window started by ``tools/dev_browser.sh`` instead
+of launching an unseen browser: a failure is then on screen as it happens, and
+MapLibre is composited by real hardware rather than by headless's software path.
+Attaching never closes that window — it opens a tab and closes the tab.
+
+Exits 0 when every check passes, 1 when one fails, 2 when Playwright is missing.
+"""
+
+import argparse
+import functools
+import threading
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+import nav_harness
+
+# 0.002 degrees of latitude per vertex: 222 m.
+STEP = nav_harness.STEP_DEG
+LAT0 = nav_harness.LAT0
+LON = nav_harness.LON
+
+
+def lat_of(index):
+    return LAT0 + STEP * index
+
+
+def run(port, executable, cdp=None):
+    from playwright.sync_api import sync_playwright
+
+    target = nav_harness.build()
+    handler = functools.partial(SimpleHTTPRequestHandler, directory=str(target))
+    server = ThreadingHTTPServer(("127.0.0.1", port), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    results = []
+
+    def check(label, actual, expected):
+        ok = actual == expected
+        results.append((ok, label, expected, actual))
+        print(("PASS " if ok else "FAIL ") + label)
+        if not ok:
+            print(f"   expected: {expected!r}")
+            print(f"   actual  : {actual!r}")
+
+    attached = cdp is not None
+    try:
+        with sync_playwright() as playwright:
+            if attached:
+                browser = playwright.chromium.connect_over_cdp(cdp)
+                page = browser.contexts[0].new_page()
+                # Emulated, not real: the window keeps the size the user gave it,
+                # so the phone-sized layout is what the assertions see.
+                page.set_viewport_size({"width": 430, "height": 900})
+            else:
+                browser = playwright.chromium.launch(
+                    executable_path=executable, args=["--disable-gpu-sandbox"]
+                )
+                page = browser.new_page(viewport={"width": 430, "height": 900})
+            page.goto(f"http://127.0.0.1:{port}/", wait_until="domcontentloaded")
+            page.wait_for_function("() => window.__mounted === true", timeout=30000)
+            page.wait_for_selector(".mm-map canvas", timeout=60000)
+            # Start is only un-hidden once the style has loaded and the route is
+            # drawn, so this is also the "the map came up" assertion.
+            page.wait_for_function(
+                "() => { const b = document.querySelector('[data-role=\"start\"]');"
+                " return b && !b.hidden; }",
+                timeout=120000,
+            )
+            drive(page, check)
+            # Closing a CDP-attached browser closes the user's window.
+            if attached:
+                page.close()
+            else:
+                browser.close()
+    finally:
+        server.shutdown()
+
+    failed = [row for row in results if not row[0]]
+    print(f"{len(results) - len(failed)}/{len(results)} checks passed")
+    return 1 if failed else 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--port", type=int, default=8902)
+    parser.add_argument(
+        "--executable",
+        default=None,
+        help="browser binary for Playwright (default: its bundled Chromium)",
+    )
+    parser.add_argument(
+        "--cdp",
+        default=None,
+        help="attach to a running browser, e.g. http://127.0.0.1:9222 "
+        "(the visible window from tools/dev_browser.sh)",
+    )
+    args = parser.parse_args(argv)
+    try:
+        import playwright  # noqa: F401
+    except ImportError:
+        print("playwright is not installed: pip install playwright")
+        return 2
+    return run(args.port, args.executable, args.cdp)
+
+
+def drive(page, check):
+    """Push one scripted drive through the island and assert the readouts."""
+    page.click('[data-role="start"]')
+    page.wait_for_timeout(300)
+    check(
+        "navigation asks for a wake lock",
+        page.evaluate("window.__wakeRequests >= 1"),
+        True,
+    )
+
+    page.evaluate(f"window.__fix({lat_of(0)}, {LON}, 25)")
+    page.wait_for_timeout(200)
+    nav = page.evaluate("window.__nav()")
+    check("the distance is the loudest element, on its own", nav["distance"], "22 km")
+    check(
+        "the instruction sits under it, not merged with it",
+        nav["instruction"],
+        "Turn right onto the N1",
+    )
+    check(
+        "the glyph is a right turn, drawn",
+        "a4 4 0 0 1 4-4h7" in nav["glyph"],
+        True,
+    )
+    check(
+        "the next one is announced too",
+        nav["then"],
+        "Then 22 km · Turn left onto the R513",
+    )
+    check("the sheet leads with the ETA", nav["eta"], "54 min")
+    check(
+        "and carries distance and arrival clock",
+        nav["etaSub"].startswith("67 km · arrive "),
+        True,
+    )
+    check("current speed comes from the fix", nav["speed"], "90")
+    check(
+        "the long prompt carries its distance",
+        page.evaluate("window.__spoken[window.__spoken.length - 1]"),
+        "In 22 kilometres, Turn right onto the N1",
+    )
+
+    page.evaluate(f"window.__fix({lat_of(95)}, {LON}, 25)")
+    page.wait_for_timeout(200)
+    nav = page.evaluate("window.__nav()")
+    check("the distance counts down in kilometres", nav["distance"], "1.1 km")
+    spoken_before = page.evaluate("window.__spoken.length")
+
+    page.evaluate(f"window.__fix({lat_of(99) + STEP * 0.25}, {LON}, 25)")
+    page.wait_for_timeout(200)
+    nav = page.evaluate("window.__nav()")
+    check("inside a kilometre the card switches to metres", nav["distance"], "170 m")
+    check(
+        "the near prompt speaks the instruction alone",
+        page.evaluate("window.__spoken[window.__spoken.length - 1]"),
+        "Turn right onto the N1",
+    )
+    check(
+        "exactly one extra prompt, not a stream",
+        page.evaluate("window.__spoken.length"),
+        spoken_before + 1,
+    )
+
+    page.evaluate(f"window.__fix({lat_of(150)}, {LON}, 25)")
+    page.wait_for_timeout(200)
+    nav = page.evaluate("window.__nav()")
+    check(
+        "after the turn the next manoeuvre is announced",
+        [nav["distance"], nav["instruction"]],
+        ["11 km", "Turn left onto the R513"],
+    )
+    check(
+        "and the glyph turned left with it",
+        "a4 4 0 0 0-4-4H6" in nav["glyph"],
+        True,
+    )
+    check(
+        "the destination is the 'then' line",
+        nav["then"],
+        "Then 22 km to your destination",
+    )
+
+    # --- arrival -----------------------------------------------------------
+    page.evaluate(f"window.__fix({lat_of(300)}, {LON}, 0)")
+    page.wait_for_timeout(300)
+    nav = page.evaluate("window.__nav()")
+    check("arrival is stated, with the number gone", nav["instruction"], "You have arrived.")
+    check("the distance is cleared for it", nav["distance"], "")
+    check("arrival has its own tone", nav["tone"], "done")
+    check("the ETA says arrived", nav["eta"], "Arrived")
+    check(
+        "arrival is spoken",
+        page.evaluate("window.__spoken[window.__spoken.length - 1]"),
+        "You have arrived at your destination",
+    )
+
+    # --- off route, and the trigger it produces ----------------------------
+    page.click('[data-role="start"]')  # stop
+    page.wait_for_timeout(200)
+    nav = page.evaluate("window.__nav()")
+    check("stopping clears the card", nav["hidden"], True)
+    check("and puts the plan's ETA back", nav["eta"], "54 min")
+
+    page.click('[data-role="start"]')  # and start again
+    page.wait_for_timeout(300)
+    page.evaluate(f"window.__fix({lat_of(150)}, {LON + 0.006}, 20)")  # ~600 m east
+    page.wait_for_timeout(400)
+    nav = page.evaluate("window.__nav()")
+    check(
+        "leaving the line is announced with a countdown",
+        nav["instruction"],
+        "Off route · recalculating in 8…",
+    )
+    check("the countdown has no distance to point at", nav["distance"], "")
+    check("and no glyph", nav["glyph"], "")
+    check("it reads as an alert", nav["tone"], "alert")
+
+    page.wait_for_timeout(9000)
+    recalc = [
+        item
+        for item in page.evaluate("window.__triggers")
+        if item["name"] == "recalc"
+    ]
+    check("the grace period ends in one recalc trigger", len(recalc), 1)
+    if recalc:
+        check(
+            "the trigger carries the driver's position",
+            [
+                round(recalc[0]["value"]["lat"], 3),
+                round(recalc[0]["value"]["lon"], 3),
+            ],
+            [round(lat_of(150), 3), 28.006],
+        )
+    check(
+        "the card says what it is doing",
+        page.evaluate("window.__nav()")["instruction"],
+        "Recalculating from your position…",
+    )
+
+    drive_plan_form(page, check)
+
+
+def drive_plan_form(page, check):
+    """The sheet's own trip form (ADR 0013 phase 3).
+
+    Everything above the map is gone, so these are the interactions a first-time
+    user makes: find the form, see the trip echoed back, refuse an empty
+    destination, and send exactly one plan trigger.
+    """
+    start = page.locator('[data-role="plan-start"]')
+    to = page.locator('[data-role="plan-to"]')
+    go = page.locator('[data-role="plan-go"]')
+    edit = page.locator('[data-role="edit"]')
+
+    check("the sheet offers the trip for editing", edit.is_hidden(), False)
+    edit.dispatch_event("click")
+    page.wait_for_timeout(250)
+    check("editing reveals the plan form", start.is_hidden(), False)
+    check("the form echoes the trip's start", start.input_value(), "Sinoville")
+    check("and its destination", to.input_value(), "Saldanha")
+    # The trip's own pane steps out of the way while the form is open.
+    check(
+        "the trip's ETA is hidden while editing",
+        page.locator('[data-role="eta"]').is_hidden(),
+        True,
+    )
+
+    # An empty destination is answered in the sheet: no rerun, no trigger.
+    before = page.evaluate("window.__triggers.length")
+    to.fill("")
+    go.dispatch_event("click")
+    page.wait_for_timeout(250)
+    check(
+        "an empty destination is refused without a round trip",
+        page.evaluate("window.__triggers.length"),
+        before,
+    )
+    check(
+        "and the sheet says what is missing",
+        page.locator('[data-role="plan-error"]').inner_text(),
+        "Enter both a start and a destination.",
+    )
+
+    to.fill("Cape Town")
+    go.dispatch_event("click")
+    page.wait_for_timeout(400)
+    plans = [
+        item
+        for item in page.evaluate("window.__triggers")
+        if item["name"] == "plan"
+    ]
+    check("pressing Plan sends one plan trigger", len(plans), 1)
+    if plans:
+        value = plans[0]["value"]
+        check("the trigger carries the places", [value["start"], value["destination"]], ["Sinoville", "Cape Town"])
+        # id:seq is the protocol's guard against a stale value replanning twice.
+        check("the trigger is discrete", bool(value.get("id")) and value.get("seq"), True)
+        check(
+            "it carries the vehicle settings",
+            [value["tank"], value["unit"], value["radius"], value["incidents"]],
+            [60, "km/L", 5.0, True],
+        )
+
+    drive_economy_unit(page, check)
+
+
+def drive_economy_unit(page, check):
+    """The km/L ↔ L/100km switch converts the number in place.
+
+    A relabel would be trivial and useless: what a driver wants is to type 15 and
+    read the other unit's figure without doing arithmetic at a filling station.
+    """
+    economy = page.locator('[data-role="plan-economy"]')
+    unit = page.locator('[data-role="plan-unit"]')
+    label = page.locator('[data-role="plan-economy-label"]')
+
+    # The economy is behind "Fuel & options", so open it the way a driver would.
+    if not page.locator('[data-role="plan-more"]').evaluate("el => el.open"):
+        page.locator('[data-role="plan-more"] > summary').dispatch_event("click")
+        page.wait_for_timeout(300)
+
+    economy.fill("15")
+    page.wait_for_timeout(150)
+    check(
+        "the range follows the typed economy",
+        page.locator('[data-role="plan-range"]').inner_text(),
+        "About 900 km on a full tank.",
+    )
+
+    unit.dispatch_event("click")
+    page.wait_for_timeout(200)
+    check("one tap switches the unit", unit.inner_text(), "L/100km")
+    # The label is uppercased by CSS, so compare what a reader sees.
+    check("and the label agrees", label.inner_text().lower(), "economy (l/100km)")
+    check("the number converted with it", economy.input_value(), "6.7")
+    # The range must not move when only the unit changed: it is the same car.
+    check(
+        "the range is unchanged by the unit",
+        page.locator('[data-role="plan-range"]').inner_text(),
+        "About 900 km on a full tank.",
+    )
+
+    unit.dispatch_event("click")
+    page.wait_for_timeout(200)
+    check("switching back restores the number, not a rounding error",
+          [unit.inner_text(), economy.input_value()], ["km/L", "15.0"])
+
+    # The unit travels with the request, because Python has to know which one the
+    # number is in before it can plan.
+    economy.fill("8")
+    unit.dispatch_event("click")
+    page.wait_for_timeout(200)
+    page.locator('[data-role="plan-go"]').dispatch_event("click")
+    page.wait_for_timeout(400)
+    plans = [
+        item
+        for item in page.evaluate("window.__triggers")
+        if item["name"] == "plan"
+    ]
+    last = plans[-1]["value"] if plans else {}
+    check("the trigger carries the unit", [last.get("unit"), last.get("economy")], ["L/100km", 12.5])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

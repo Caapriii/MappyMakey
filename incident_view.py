@@ -44,7 +44,10 @@ def incident_popup_html(incident):
 
     sources = incident.get("sources") or []
     if len(sources) > 1:
-        rows.append(f"<em>Reported by {' + '.join(sources)}</em>")
+        # Escaped as one unit: these are community feed names, and the popup is
+        # set as HTML in the island, so an unescaped join is an injection point.
+        reported = escape(" + ".join(str(source) for source in sources))
+        rows.append(f"<em>Reported by {reported}</em>")
 
     if incident.get("timestamp"):
         rows.append(escape(incident["timestamp"]))

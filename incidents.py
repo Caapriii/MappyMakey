@@ -23,7 +23,8 @@ from datetime import datetime, timedelta, timezone
 
 import requests
 
-from Garages import haversine_km
+
+from geo import haversine_km
 
 FEED_URL = "https://trafficlive.co.za/live/api/feed.json"
 REQUEST_TIMEOUT_S = 20
@@ -229,6 +230,9 @@ def normalize_item(raw):
         "landmark": None,
         "tier": TIER_EXACT if point else TIER_REGION,
         "approx": False,
+        # This feed publishes prose and a point, never a road stretch; only a
+        # vendor incident carries the surveyed geometry to draw a line from.
+        "line": None,
     }
     # Only a trusted, still-active blockage may ever move the route: an
     # unverified community post, or an event the body reports as cleared, is
@@ -261,7 +265,9 @@ def _dedupe_key(item):
 
 def fetch_incidents():
     """Fetch and normalise the live feed. Raises on transport/format errors."""
-    response = requests.get(
+    from core import http  # deferred: see core/__init__'s re-exports
+
+    response = http.get(
         FEED_URL,
         headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
         timeout=REQUEST_TIMEOUT_S,
@@ -328,31 +334,41 @@ def _landmark_query(item):
 
 
 def resolve_landmarks(items, geocoder=None, max_items=MAX_LANDMARK_GEOCODES):
-    """Give landmark-tier items coordinates; downgrade the ones that fail."""
+    """Give landmark-tier items coordinates; downgrade the ones that fail.
+
+    Up to twelve geocodes, each ~0.6 s, were 7 s of a plan in the worst case; they
+    are independent, so they go out together (ADR 0019). The cap still applies —
+    an incident beyond it is downgraded rather than silently dropped.
+    """
+    from core import parallel
+
     if geocoder is None:
         from routing import geocode as geocoder
 
-    resolved = 0
-    for item in items:
-        if item.get("tier") != TIER_LANDMARK or item.get("lat") is not None:
-            continue
-        if resolved >= max_items:
-            item["tier"] = TIER_CORRIDOR
-            continue
-        try:
-            point = geocoder(_landmark_query(item))
-        except (requests.RequestException, ValueError):
-            item["tier"] = TIER_CORRIDOR
-            continue
-        resolved += 1
+    pending = [
+        item
+        for item in items
+        if item.get("tier") == TIER_LANDMARK and item.get("lat") is None
+    ]
+    for item in pending[max_items:]:
+        item["tier"] = TIER_CORRIDOR
+    attempted = pending[:max_items]
+    if not attempted:
+        return items
+
+    def lookup(item):
+        point = geocoder(_landmark_query(item))
         if point is None:
-            item["tier"] = TIER_CORRIDOR
-            continue
+            return None
         lat, lon = float(point[0]), float(point[1])
-        if not _in_sa(lat, lon):
+        # Outside the country the feed serves: not usable, not worth keeping.
+        return (lat, lon) if _in_sa(lat, lon) else None
+
+    for item, result in zip(attempted, parallel.pmap(lookup, attempted)):
+        if isinstance(result, BaseException) or result is None:
             item["tier"] = TIER_CORRIDOR
             continue
-        item["lat"], item["lon"] = lat, lon
+        item["lat"], item["lon"] = result
         item["approx"] = True
     return items
 
@@ -633,12 +649,17 @@ def _combine(base, other):
     ):
         merged["category"] = other.get("category")
 
-    # Coordinates come from the more precise tier; ties keep the base.
+    # Coordinates and geometry come from the more precise tier; ties keep the
+    # base's, so a merge never stacks two copies of the same road stretch.
     if _TIER_RANK.get(other.get("tier"), 0) > _TIER_RANK.get(merged.get("tier"), 0):
         merged["lat"] = other.get("lat")
         merged["lon"] = other.get("lon")
         merged["tier"] = other.get("tier")
         merged["approx"] = other.get("approx", False)
+        merged["line"] = other.get("line")
+    elif not merged.get("line") and other.get("line"):
+        # Same precision, but only one of them surveyed the road: keep it.
+        merged["line"] = other["line"]
 
     descriptions = [
         text for text in (merged.get("content"), other.get("content")) if text

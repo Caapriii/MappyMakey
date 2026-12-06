@@ -4,6 +4,7 @@ import re
 from urllib.parse import quote, quote_plus
 
 import requests
+
 from dotenv import load_dotenv
 
 load_dotenv()  # reads the .env file
@@ -99,7 +100,9 @@ def _preferred_feature(features):
 
 def _ors_geocode(place):
     """Raw ORS geocode. Only ``core.providers.ors`` may call this."""
-    r = requests.get(
+    from core import http  # deferred: see core/__init__'s re-exports
+
+    r = http.get(
         GEOCODE_URL,
         params={
             "text": place,
@@ -132,7 +135,9 @@ def _ors_route(start, end, waypoints=None, avoid_polygons=None):
     }
     if avoid_polygons:
         body["options"] = {"avoid_polygons": avoid_polygons}
-    r = requests.post(
+    from core import http  # deferred: see core/__init__'s re-exports
+
+    r = http.post(
         DIRECTIONS_URL,
         json=body,
         headers={"Authorization": API_KEY},
@@ -180,8 +185,40 @@ def _ors_route(start, end, waypoints=None, avoid_polygons=None):
 # api.heigit.org and api.openrouteservice.org resolve to one host (129.206.5.53)
 # and both refused connections on 2026-12-04, taking geocoding and routing down
 # together. Set ROUTING_FALLBACK=none / PLACES_FALLBACK=none to opt out.
-UNREACHABLE = (requests.ConnectionError, requests.Timeout)
+#
+# A refused connection means the provider is unreachable and nothing was spent, so
+# trying another one is free. A *timeout* is not the same thing: the provider may
+# have done the work and charged for it, and the retry would plan a route without
+# the traffic data or the waypoints the first request was given — a route from a
+# different provider, silently. So a timed-out route is reported as a failure,
+# while a timed-out geocode (cheap, side-effect free) does fall through.
+UNREACHABLE = (requests.ConnectionError,)
+UNREACHABLE_OR_SLOW = (requests.ConnectionError, requests.Timeout)
 DEFAULT_FALLBACK = "geoapify"
+
+
+def _provider_name(getter):
+    """A provider's name, or why there is none. Never raises."""
+    try:
+        return getter().name
+    except Exception as error:  # missing key, unknown name, bad config
+        return f"unavailable:{type(error).__name__}"
+
+
+def provider_fingerprint():
+    """Which providers a cached answer came from.
+
+    ``st.cache_data`` keys on arguments alone, so without this a route fetched
+    from the fallback during an outage is served for the rest of the TTL after
+    the primary recovers — switching ``ROUTING_PROVIDER`` would appear to do
+    nothing. Callers pass this as a cache argument.
+    """
+    from core.providers import get_places_provider, get_routing_provider
+
+    return (
+        f"route={_provider_name(get_routing_provider)}"
+        f"|places={_provider_name(get_places_provider)}"
+    )
 
 
 def _fallback(getter, env_name):
@@ -207,7 +244,7 @@ def geocode(place, *, plan_id=None):
     provider = get_places_provider()
     try:
         return provider.geocode(place, plan_id=plan_id)
-    except UNREACHABLE:
+    except UNREACHABLE_OR_SLOW:
         fallback = _fallback(get_places_provider, "PLACES_FALLBACK")
         if fallback is None or fallback.name == provider.name:
             raise

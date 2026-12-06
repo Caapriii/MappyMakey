@@ -24,10 +24,39 @@ def _feature_description(feature):
     category = str(feature.get("category") or "")
     name = str(feature.get("name") or "")
     if not category:
-        return name
-    if not name or name.casefold() == category.casefold():
-        return category
-    return f"{category}: {name}"
+        description = name
+    elif not name or name.casefold() == category.casefold():
+        description = category
+    else:
+        description = f"{category}: {name}"
+    fee = known_osm_value(feature.get("fee"))
+    if description and fee is not None:
+        description += f" — fee: {fee}"
+    return description
+
+
+# How a toilet's fee reads. OSM stores fee=yes/no; a driver wants an answer, and
+# "Public toilets — fee: No" is a tag with a colon in it rather than one.
+TOILETS_FREE = "Free to use public toilets"
+TOILETS_FEE = "Fee required to make use of toilets"
+TOILETS_UNKNOWN = "Public toilets"
+
+
+def _toilet_description(feature):
+    """A toilet, said the way a driver asks about it: is it free?"""
+    fee = known_osm_value(feature.get("fee"))
+    if fee is None:
+        phrase = TOILETS_UNKNOWN
+    elif fee == "No":
+        phrase = TOILETS_FREE
+    else:
+        # "Yes", a price ("R2"), or anything else that is not a refusal.
+        phrase = TOILETS_FEE
+    name = str(feature.get("name") or "").strip()
+    place = str(feature.get("category") or "").strip()
+    if name and name.casefold() != place.casefold():
+        return f"{phrase} — {name}"
+    return phrase
 
 
 def _fuel_line(fuel_types):
@@ -40,35 +69,60 @@ def _fuel_line(fuel_types):
     return f"<strong>Fuel:</strong> {escape(', '.join(values))}"
 
 
-def _feature_list(title, features):
-    """A titled bullet list of nearby features, or ``None`` when there are none."""
+def _feature_list(title, features, describe=_feature_description):
+    """A titled bullet list of nearby features, or ``None`` when there are none.
+
+    Identical lines are collapsed: two unnamed toilets both reading "Public
+    toilets" tell a driver nothing new — they just look like a bug.
+    """
     items = []
+    seen = set()
     for feature in features:
-        description = _feature_description(feature)
+        description = describe(feature)
         if not description:
             continue
-        fee = known_osm_value(feature.get("fee"))
-        if fee is not None:
-            description += f" — fee: {fee}"
+        key = description.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
         items.append(f"<li>{escape(description)}</li>")
     if not items:
         return None
     return f"<strong>{escape(title)}</strong><ul>{''.join(items)}</ul>"
 
 
-# Amenity tags shown verbatim when present, in the order a driver cares about.
+# Station-level tags shown verbatim when present, in the order a driver cares
+# about. Toilets are not in this list: they need a sentence, not a tag.
 AMENITY_ROWS = (
-    ("Toilets", "toilets"),
-    ("Toilet fee", "toilets_fee"),
     ("Car wash", "car_wash"),
     ("Shop", "shop"),
 )
 
+
+def _toilets_row(details):
+    """The station's own toilets, with the fee said in words.
+
+    Raw tags read "Toilets: Yes / Toilet fee: No", which never answers the
+    question the driver is actually asking at the pump.
+    """
+    toilets = known_osm_value(details.get("toilets"))
+    fee = known_osm_value(details.get("toilets_fee"))
+    if toilets == "No":
+        return "<strong>Toilets:</strong> none"
+    if fee is None:
+        if toilets is None:
+            return None
+        return f"<strong>Toilets:</strong> {escape(toilets)}"
+    if fee == "No":
+        return "<strong>Toilets:</strong> free to use"
+    return "<strong>Toilets:</strong> fee required"
+
+
 # Nearby features, grouped by how far from the station they were found.
 NEARBY_GROUPS = (
-    ("Nearby food and convenience", "nearby_food"),
-    ("Nearby toilets", "nearby_toilets"),
-    ("Nearby car washes", "nearby_car_washes"),
+    ("Nearby food and convenience", "nearby_food", _feature_description),
+    ("Nearby toilets", "nearby_toilets", _toilet_description),
+    ("Nearby car washes", "nearby_car_washes", _feature_description),
 )
 
 
@@ -97,13 +151,17 @@ def station_popup_html(station, location_text):
     if fuel_types:
         detail_rows.append(_fuel_line(fuel_types))
 
+    toilets = _toilets_row(details)
+    if toilets:
+        detail_rows.append(toilets)
+
     for label, key in AMENITY_ROWS:
         value = known_osm_value(details.get(key))
         if value is not None:
             detail_rows.append(f"<strong>{escape(label)}:</strong> {escape(value)}")
 
-    for title, key in NEARBY_GROUPS:
-        entry = _feature_list(title, details.get(key) or [])
+    for title, key, describe in NEARBY_GROUPS:
+        entry = _feature_list(title, details.get(key) or [], describe)
         if entry is not None:
             detail_rows.append(entry)
 

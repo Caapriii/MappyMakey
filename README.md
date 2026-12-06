@@ -20,17 +20,18 @@ while the GPS moves.
 
 | Working today | Not built (on purpose) |
 |---|---|
-| Geocode start/destination (street-level, ZA-scoped) | Turn verbs — the router returns road names, so the banner reads `N1 · 12 km in` |
-| Derive fuel stops from tank size × consumption | Lane guidance |
-| Alternative stations within a radius, with detour cost | Automatic reroute at full nav quality |
-| Live incidents placed on the route, dashed when approximate | Offline maps |
-| Detour around blockages inside a km budget | Accounts, multi-user, billing |
-| Off-route detection + recalculation from your position | iOS-specific tuning |
-| Follow view: GPS dot, follow camera, next-manoeuvre banner, speech, wake lock | Desktop layout (this is a phone app) |
-| Deep-link handoff to Google Maps / Waze with stops preserved | |
+| Geocode start/destination (street-level, ZA-scoped) | Lane guidance icons |
+| Turn-by-turn: an arrow, the distance at hero size, the instruction, and the turn after it (ADR 0017) | Offline maps |
+| Two spoken prompts per manoeuvre, arrival announced | Accounts, multi-user, billing |
+| Derive fuel stops from tank size × consumption | iOS-specific tuning |
+| Alternative stations within a radius, with detour cost | Desktop layout (this is a phone app) |
+| Live incidents placed on the route and drawn along the road where the vendor surveys it, dashed when approximate | |
+| Detour around blockages inside a km budget | |
+| Off-route detection + recalculation from your position | |
+| Follow view: GPS dot, follow camera, wake lock, speed, ETA-led trip sheet | |
 
-The honest one-liner: **navigation-grade tracking with guidance-lite**, plus planning intelligence
-the commercial apps don't do.
+The honest one-liner: **the whole trip in one app — plan, fuel, incidents, turn-by-turn — with no
+hand-off to another maps app**, plus planning intelligence the commercial apps don't do.
 
 ---
 
@@ -116,7 +117,7 @@ sequenceDiagram
     I->>I: watchPosition + wake lock
     loop every GPS fix
         I->>I: move dot, follow camera, pick next manoeuvre
-        I-->>D: banner + spoken prompt
+        I-->>D: instruction card + "then" line + spoken prompt
     end
     Note over I,P: no server round-trip while driving
     D->>I: taps Recalculate
@@ -125,9 +126,61 @@ sequenceDiagram
     P->>I: new payload
 ```
 
-"Which instruction am I on" is `nearest_index(geometry) → first step whose end > index`, using the
-`start`/`end` way-point indices the router already returns. No map-matching, no hysteresis, no
-tuning sessions on real roads — the calibration problem is deleted rather than solved.
+"Which instruction am I on" is `trackIndex(geometry, previous fix) → the span the fix is inside →
+the manoeuvre at that span's *end*`, using the `start`/`end` way-point indices the router already
+returns. The index is tracked forward from the last fix (40 km ahead, 5 km back, re-anchored by a
+full scan when the window lands more than a kilometre from the driver). No map-matching, no
+hysteresis, no tuning sessions on real roads — the calibration problem is deleted rather than solved,
+and the window is what stops a route that reuses its own geometry (an out-and-back, a detour that
+doubles back) resolving to the wrong pass.
+
+Two details that are easy to get backwards, and were:
+
+- A step's sentence belongs to the manoeuvre at its **start**. While inside span `i` the turn ahead
+  is `steps[i + 1]`, measured to `steps[i].end`. Reading `steps[i]` announced the turn the driver had
+  just taken, at the distance to the next one.
+- The distance is measured from the fix to the *next vertex* and then along cumulative distance. Summing
+  from the fix to the tracked vertex first walks backwards by up to half a vertex spacing, which is why
+  a figure below one vertex spacing used to be unreachable on 160 m-spaced TomTom geometry.
+
+### What the driver actually sees
+
+One dark card at the top of the map (**ADR 0017**): the turn arrow, the distance at hero size
+(`800 m`), and the instruction under it (`Go straight onto Troye Street`). Below the card, a pill for
+the manoeuvre *after* that one, so a lane can be picked before the turn rather than after it. The
+right edge carries circular mute and recentre buttons; the bottom-left carries current speed when the
+fix reports one. Examples come from a real Pretoria→Cape Town plan, not a mock.
+
+Below the map, the sheet leads with the answer — the ETA in green (`14 h 22 min`), then
+`1464 km · arrive 08:11`, then the pills: `Start navigation` in the accent colour before a drive,
+`Recalculate` and a red `End` during one. The trip's own totals and the incident rows scroll beneath
+that head; dragging the sheet never pushes the ETA or the buttons out of reach.
+
+### Verifying the follow loop without a car
+
+`tools/nav_harness.py` mounts the real island against a synthetic route with `navigator.geolocation`
+and `speechSynthesis` replaced by stubs (`window.__fix(lat, lon)`, `window.__spoken`), and
+`tools/nav_check.py` drives it and asserts what a driver would see — the banner, both spoken
+prompts, arrival, the off-route countdown and the recalculate trigger:
+
+```bash
+python tools/nav_harness.py --serve          # then poke window.__fix() by hand
+python tools/nav_check.py                    # 30 assertions, no GPS needed
+python tools/nav_check.py --cdp http://127.0.0.1:9222   # drive the visible window instead
+```
+
+`--cdp` attaches to the window started by `tools/dev_browser.sh` rather than launching
+its own headless copy: a failure is then on screen as it happens, and MapLibre is
+composited by real hardware. That matters — headless Chromium paints the map badly
+enough that a rendering bug and a capture artefact look identical, which is how the
+blank strip under the sheet survived a passing test suite.
+
+```bash
+tools/dev_browser.sh                         # visible Helium + CDP on 9222
+```
+
+Neither needs OS location access. A real drive still does (see "Testing it on a phone"): what a
+browser cannot be asked about is how the camera and the screen behave at 120 km/h.
 
 ---
 
@@ -147,20 +200,48 @@ Decisions are recorded as ADRs, including the ones that *failed* verification.
 | [0008](docs/adr/0008-provider-outage-fallback.md) | Degrade to a second vendor when the primary is unreachable — written during the 2026-12-04 HeiGIT outage |
 | [0009](docs/adr/0009-incident-source-merge.md) | Merge vendor and community incidents; location decides, nothing is discarded |
 | [0010](docs/adr/0010-splitting-app-py.md) | Split `app.py` into a 150-line page and eight modules, by relocation only |
+| [0011](docs/adr/0011-incident-geometry-as-lines.md) | Keep the vendor's road geometry and draw incidents as lines; drop anything off the route |
+| [0012](docs/adr/0012-splitting-garages-py.md) | Split `Garages.py` into geometry, search, details and planner — no compatibility façade |
+| [0013](docs/adr/0013-island-owns-the-shell.md) | The island owns the shell: full-bleed map, bottom sheet, planning in the sheet *(phases 0–3 done)* |
+| [0014](docs/adr/0014-island-js-test-harness.md) | Extract the island's maths to `ui/map_math.js` and test it with `node --test` |
+| [0015](docs/adr/0015-turn-by-turn-guidance.md) | The manoeuvre *ahead* (a step's sentence belongs to its start), tracked progress, two spoken prompts, arrival, and named GPS failure states *(verified in a browser; not yet on a drive)* |
+| [0016](docs/adr/0016-no-external-directions-handoff.md) | Delete the Google Maps hand-offs: the island is the navigation, and nothing hands the drive to another app |
+| [0017](docs/adr/0017-guidance-hud-and-plan-bar.md) | The guidance HUD (hero distance, glyph, "then" line, ETA-led sheet) and a plan bar whose fields are one tap away |
+| [0018](docs/adr/0018-vendored-browser-dependencies.md) | The island runs only code we ship: MapLibre/pmtiles/basemaps vendored into `static/vendor/`, pinned and checksummed, no CDN |
+| [0019](docs/adr/0019-plan-latency.md) | A plan in three seconds: pooled connections, bounded fan-out, per-chunk corridor cache, and the route drawn before its fuel plan |
 
 ---
 
 ## Testing
 
-**228 tests, no network access, ~12 seconds.**
+**372 Python tests + 48 JavaScript tests, no network access, ~7 seconds.**
 
 ```bash
-pytest -q      # 228 passed
+pytest -q                                    # 372 passed
+tools/node.sh --test 'ui/tests/*.test.mjs'   # 48 passed (fetches node once into var/)
 ```
+
+`tools/node.sh` exists because `node` is not guaranteed to be on `PATH`: it downloads the
+version in `.nvmrc` into `var/tooling/` (gitignored, no sudo) and runs it. Any `node`
+invocation below works through it.
+
+### How long a plan takes
+
+```bash
+tools/plan_timing.py                     # cold plan, per phase, then a replan
+tools/plan_timing.py --repeat 3          # median of three cold runs
+```
+
+A cold 1 450 km plan is ~12 s of pipeline (it was 21), and the road is on screen after
+~3.5 s because the route is drawn before its fuel plan ([ADR 0019](docs/adr/0019-plan-latency.md)).
+A replan that keeps the corridor cache is ~2 s, and planning the same trip again is under
+a second. The tool reports each phase so the next optimisation has a number to beat.
 
 | Suite | What it pins down |
 |---|---|
 | `test_garages.py` | corridor station search, fuel-leg maths, stop placement |
+| `test_station_view.py` | the popup wording a driver reads: fuel, toilet fees, nearby features |
+| `test_provider_switching.py` | a named provider beats config; a timeout must not replan elsewhere |
 | `test_incidents.py` | feed parsing, exact-vs-approximate tiering, corridor placement, detour budget |
 | `test_alternatives.py` | radius search, detour cost, station replacement, recalculation |
 | `test_app.py` | the Streamlit flow end to end via `AppTest`, including component triggers |
@@ -170,9 +251,17 @@ pytest -q      # 228 passed
 | `test_recalc.py` | off-route detection and replanning from a position |
 | `test_secrets.py` | API keys never reach an error message or log line |
 | `test_usage.py`, `test_provider_budget.py` | usage accounting and per-plan call budgets |
+| `test_map_component_js.py` | the island is two JS files composed into one module; nothing defined twice |
+| `ui/tests/map_math.test.mjs` | `node --test`: the turn ahead, tracked progress, off-route distance, guidance distances, arrival clock, incident lines |
 
 Everything that talks to a provider is faked at the module boundary. The suite also asserts
 **budgets** — a plan may not exceed *N* routing calls — rather than only checking outputs.
+
+The client island's maths lives in `ui/map_math.js` and is tested separately, with node's built-in
+runner and no dependencies: `node --test 'ui/tests/*.test.mjs'`. That is where the manoeuvre lookup,
+progress tracking, off-route detection and the guidance distances are pinned — they have no Python
+equivalent to fall back on, and the two bugs that mattered (the turn announced one manoeuvre late, and
+a fix snapping to an earlier pass of a route that doubles back) were both in there.
 
 ---
 
@@ -181,22 +270,26 @@ Everything that talks to a provider is faked at the module boundary. The suite a
 - **No auth.** It is a single-user app you run yourself. Don't expose it publicly as-is.
 - **The plan depends on providers.** Geocoding and routing come from HeiGIT's
   OpenRouteService; on 2026-12-04 both its hosts refused connections and took every
-  plan with them, so unreachability now retries once on Geoapify (whose key is
-  already here for fuel stations) before failing. A 4xx is never retried elsewhere
+  plan with them, so a refusal retries once on Geoapify (whose key is already here
+  for fuel stations) before failing. A timed-out *route* is reported instead of
+  retried elsewhere: the provider may have served and charged for it, and a second
+  one would plan without the same traffic data. A 4xx is never retried
   — see [ADR 0008](docs/adr/0008-provider-outage-fallback.md).
 - **Basemap defaults to a public mirror.** Tiles come from Protomaps' Source Cooperative mirror unless
   `MAPPYMAKEY_TILES_URL` points somewhere better. [docs/tiles.md](docs/tiles.md) has the extract and
   serving recipe — measured 232 MB for South Africa at `--maxzoom=13`, and `tools/serve_tiles.py`
   covers the fact that PMTiles needs HTTP Range.
-- **`Garages.py` is the last oversized module** — corridor search, fuel-stop planning and station
-  details in one 33 KB file. The page split ([ADR 0010](docs/adr/0010-splitting-app-py.md)) is the
-  shape to copy when it gets broken up.
 - **`core/` is wired for routing, places and traffic.** `routing.geocode()` / `routing.get_route()`
   resolve `core.providers`, so `ROUTING_PROVIDER` / `PLACES_PROVIDER` switch the vendor by config with
   usage accounting on every paid call. Vendor traffic (`TRAFFIC_PROVIDER=tomtom`) is merged with the
   community feed and duplicate markers are collapsed by location
   ([ADR 0009](docs/adr/0009-incident-source-merge.md)) — a live plan went from 49 dots to 26 markers
   with none stacked.
+- **Only the vendor surveys road geometry.** A TomTom incident arrives with the `LineString` of the
+  road it affects, so it is drawn as a line along that stretch; the community feed publishes a point,
+  so its incidents stay dots. The line costs nothing extra — the field was already in the request.
+  Only incidents within 1 km of the route appear at all
+  ([ADR 0011](docs/adr/0011-incident-geometry-as-lines.md)).
 - **Guidance is lite**: road names and distances, no turn verbs or lane guidance.
 - **Phone use requires HTTPS**; without a secure context there is no GPS and no wake lock.
 - **Battery**: WebGL vector rendering costs more than raster tiles on a long drive.
@@ -210,19 +303,29 @@ Everything that talks to a provider is faked at the module boundary. The suite a
 2. ✅ **Self-hosted basemap** supported (V0.2.9): `MAPPYMAKEY_TILES_URL` plus [docs/tiles.md](docs/tiles.md).
    Remainder: pick a permanent home for the 232 MB ZA extract and serve it over TLS.
 3. ✅ **`app.py` split** into a 150-line page plus planning and view modules (V0.2.12,
-   [ADR 0010](docs/adr/0010-splitting-app-py.md)). Next in line: `Garages.py`.
+   [ADR 0010](docs/adr/0010-splitting-app-py.md)), and ✅ **`Garages.py` split** into geometry, search,
+   details and planner ([ADR 0012](docs/adr/0012-splitting-garages-py.md)). Next: the client island's
+   shell (ADR 0013).
 4. Verify off-route recalculation on a real drive (ADR 0007 is implemented but untested on road).
-5. Snapshot cache: last plan in `localStorage`, rendered with an "as of" badge when the network drops.
+5. **UI, per [ADR 0013](docs/adr/0013-island-owns-the-shell.md):** the map *is* the page — the trip
+   inputs, the ETA, the actions and the status all live in the island's bottom sheet, and `app.py`
+   renders nothing above the map (a test fails if a widget comes back). There is no external
+   hand-off: the island navigates the trip itself
+   ([ADR 0015](docs/adr/0015-turn-by-turn-guidance.md)). Remaining: stop *details* as sheet content
+   (phase 4) and polish (phase 5).
+6. Snapshot cache: last plan in `localStorage`, rendered with an "as of" badge when the network drops —
+   the cheap half of offline (ADR 0013); tile pre-download is the expensive half.
 
 ---
 
 ## Repo layout
 
 ```
-app.py             the running order of one screen: shell → form → plan → summary → map → stop
+app.py             the running order of one screen: shell → form → plan → map → stop
 shell.py           page CSS, session defaults, and "the route changed" bookkeeping
-form_view.py       the planning form; returns PlanInputs instead of leaking globals
-route_view.py      route summary, incident counts, detour outcome, every warning
+plan_inputs.py     the trip's inputs as a validated value: ranges, unit conversion,
+                   session keys (no widgets — the sheet owns them now)
+sheet_model.py     what the trip says, as data: title, actions and rows for the island sheet
 stop_view.py       the selected stop: alternatives fetch, picker, reroute
 station_view.py    station popup markup + the nearby-stations component
 incident_view.py   incident marker colour and popup markup
@@ -230,16 +333,26 @@ trip_planning.py   plan pipeline, source merge, live detour, off-route recalcula
 trip_data.py       the st.cache_data wrappers — one place where every TTL lives
 map_payload.py     pure payload builders — geometry, bounds, manoeuvre table (unit-tested)
 map_view.py        mounts the MapLibre island
-ui/                map_component.js + map_component.css (the client island)
+ui/                map_component.js + map_component.css (the island), map_math.js (pure,
+                   node-tested), tests/ (node:test)
+static/vendor/     the island's libraries, committed and pinned (ADR 0018); regenerate with
+                   tools/vendor_ui.py, verified by `--check` in CI
 routing.py         geocoding and directions (OpenRouteService)
-Garages.py         fuel-station corridor search and fuel-stop planning
+geo.py             haversine, cumulative distance, polyline, route projection (no HTTP)
+stations.py        station model + Geoapify search along a corridor / near a point
+station_details.py what a station has: fuel grades, toilets, nearby amenities
+fuel_planner.py    the fuel-stop algorithm and its failure budget
 alternatives.py    nearby-station search, stop replacement, recalculation
 incidents.py       live incident feed, placement on the route, avoidance, merge
-links.py           Google Maps / Waze deep links (no keys, no tiles)
-core/              provider boundary + usage accounting
-tools/             live-API spike scripts + the dev PMTiles server (serve_tiles.py)
-tests/             285 tests
+core/              provider boundary + usage accounting + the pooled transport
+                   (http.py) and the bounded fan-out (parallel.py)
+tools/             live-API spikes, the dev PMTiles server, the follow-loop harness
+                   (nav_harness.py) + its browser assertions (nav_check.py), the visible dev
+                   browser (dev_browser.sh), vendoring (vendor_ui.py), node (node.sh), and
+                   the plan's phase timer (plan_timing.py)
+tests/             372 tests + 48 JS (node)
 docs/adr/          decision records, including failed verifications
+docs/payload.md    the Python↔island contract: fields, triggers, invariants
 docs/tiles.md      how to extract and serve your own basemap
 ```
 

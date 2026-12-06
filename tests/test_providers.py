@@ -57,7 +57,7 @@ def test_tomtom_traffic_without_route_points_is_a_no_op(monkeypatch):
     """No corridor means no bbox, so no request: never fetch a whole country."""
     monkeypatch.setenv("TOMTOM_API_KEY", "test-key")
     monkeypatch.setattr(
-        "core.providers.tomtom.requests.get",
+        "core.providers.tomtom.http.get",
         lambda *a, **k: pytest.fail("must not call the API without a corridor"),
     )
 

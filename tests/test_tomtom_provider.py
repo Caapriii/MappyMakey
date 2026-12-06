@@ -122,7 +122,7 @@ def test_route_is_mapped_to_the_engine_shape(tomtom_env, monkeypatch):
     import core.providers.tomtom as tomtom
 
     monkeypatch.setattr(
-        tomtom.requests, "post", lambda *a, **k: FakeResponse(ROUTE_PAYLOAD)
+        tomtom.http, "post", lambda *a, **k: FakeResponse(ROUTE_PAYLOAD)
     )
 
     route = TomTomRoutingProvider().route((-25.68, 28.22), (-25.70, 28.24))
@@ -149,7 +149,7 @@ def test_steps_carry_the_verb_sentence_not_just_a_road_name(tomtom_env, monkeypa
     import core.providers.tomtom as tomtom
 
     monkeypatch.setattr(
-        tomtom.requests, "post", lambda *a, **k: FakeResponse(ROUTE_PAYLOAD)
+        tomtom.http, "post", lambda *a, **k: FakeResponse(ROUTE_PAYLOAD)
     )
 
     steps = TomTomRoutingProvider().route(
@@ -171,7 +171,7 @@ def test_route_request_follows_the_verified_contract(tomtom_env, monkeypatch):
         captured.update(headers=headers, body=json)
         return FakeResponse(ROUTE_PAYLOAD)
 
-    monkeypatch.setattr(tomtom.requests, "post", fake_post)
+    monkeypatch.setattr(tomtom.http, "post", fake_post)
 
     TomTomRoutingProvider().route((-25.68, 28.22), (-25.70, 28.24))
 
@@ -202,7 +202,7 @@ def test_avoid_polygons_fall_through_to_ors(tomtom_env, monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError("TomTom must not be called for avoid areas")
 
-    monkeypatch.setattr("core.providers.tomtom.requests.post", forbidden)
+    monkeypatch.setattr("core.providers.tomtom.http.post", forbidden)
 
     route = TomTomRoutingProvider().route(
         (-25.68, 28.22),
@@ -224,7 +224,7 @@ def test_waypoints_are_sent_to_orbis_as_a_multipoint(tomtom_env, monkeypatch):
         captured["body"] = json
         return FakeResponse(ROUTE_PAYLOAD)
 
-    monkeypatch.setattr(tomtom.requests, "post", fake_post)
+    monkeypatch.setattr(tomtom.http, "post", fake_post)
     monkeypatch.setattr(
         "core.providers.ors.ORSRoutingProvider.route",
         lambda *a, **k: pytest.fail("Orbis must route waypoints itself"),
@@ -252,7 +252,7 @@ def test_a_waypoint_orbis_cannot_snap_falls_back_to_ors(tomtom_env, monkeypatch)
     def failing_post(*args, **kwargs):
         raise requests.HTTPError("TomTom routing returned HTTP 400")
 
-    monkeypatch.setattr(tomtom.requests, "post", failing_post)
+    monkeypatch.setattr(tomtom.http, "post", failing_post)
     monkeypatch.setattr(
         "core.providers.ors.ORSRoutingProvider.route",
         lambda self, start, end, **kwargs: {
@@ -279,7 +279,7 @@ def test_traffic_incidents_are_merged_and_mapped(tomtom_env, monkeypatch):
         calls.append(params["bbox"])
         return FakeResponse(INCIDENTS_PAYLOAD)
 
-    monkeypatch.setattr(tomtom.requests, "get", fake_get)
+    monkeypatch.setattr(tomtom.http, "get", fake_get)
 
     incidents = TomTomTrafficProvider().incidents(
         route_points=[(-26.11, 28.05), (-25.0, 28.0)]
@@ -290,6 +290,31 @@ def test_traffic_incidents_are_merged_and_mapped(tomtom_env, monkeypatch):
     assert incidents[0]["blocking"] is False
     assert incidents[0]["lat"] == pytest.approx(-26.12)  # midpoint of the line
     assert calls and all("," in bbox for bbox in calls)
+
+
+def test_incident_geometry_is_kept_for_the_map_to_draw(tomtom_env, monkeypatch):
+    """The LineString is what lets the client draw the road, not just a dot.
+
+    It was being reduced to its midpoint, which threw away data the request had
+    already paid for.
+    """
+    import core.providers.tomtom as tomtom
+
+    monkeypatch.setattr(
+        tomtom.http, "get", lambda *a, **k: FakeResponse(INCIDENTS_PAYLOAD)
+    )
+
+    incidents = TomTomTrafficProvider().incidents(
+        route_points=[(-26.11, 28.05), (-25.0, 28.0)]
+    )
+    jam, closed = incidents
+
+    # TomTom sends [lon, lat]; the engine stores (lat, lon) everywhere.
+    assert jam["line"] == [(-26.11, 28.05), (-26.12, 28.06)]
+    # A point-only incident has no stretch, and must not invent one.
+    assert closed["line"] is None
+    # The point still anchors the popup at the middle of the stretch.
+    assert (jam["lat"], jam["lon"]) == pytest.approx((-26.12, 28.06))
 
 
 def test_corridor_boxes_stay_within_the_area_cap(tomtom_env):
@@ -343,8 +368,8 @@ def test_place_geocode_uses_suggest_then_details(tomtom_env, monkeypatch):
         seen.append(("get", url, headers.get("Attributes"), None))
         return FakeResponse(details_payload)
 
-    monkeypatch.setattr(tomtom.requests, "post", fake_post)
-    monkeypatch.setattr(tomtom.requests, "get", fake_get)
+    monkeypatch.setattr(tomtom.http, "post", fake_post)
+    monkeypatch.setattr(tomtom.http, "get", fake_get)
 
     point = TomTomPlacesProvider().geocode("Sandton")
 
@@ -367,7 +392,7 @@ def test_provider_errors_carry_the_vendor_message(tomtom_env, monkeypatch):
             status_code=400,
         )
 
-    monkeypatch.setattr("core.providers.tomtom.requests.post", fake_post)
+    monkeypatch.setattr("core.providers.tomtom.http.post", fake_post)
 
     with pytest.raises(requests.HTTPError) as error:
         TomTomRoutingProvider().route((-25.68, 28.22), (-25.70, 28.24))

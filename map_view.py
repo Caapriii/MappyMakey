@@ -29,28 +29,159 @@ def tiles_config():
     return {"url": url, "self_hosted": bool(configured)}
 
 _MAP_HTML = """
-    <link rel="stylesheet"
-          href="https://unpkg.com/maplibre-gl@6.20.0/dist/maplibre-gl.css">
+    <link rel="stylesheet" href="/app/static/vendor/maplibre-gl.css">
     <div class="mm-map">
         <div class="mm-map__canvas"></div>
-        <div class="mm-banner" data-role="banner" hidden></div>
-        <div class="mm-remaining" data-role="remaining" hidden></div>
-        <div class="mm-actions">
-            <button type="button" data-role="recalc" hidden>Recalculate</button>
-            <button type="button" data-role="start" hidden>Start</button>
-            <button type="button" data-role="recenter"
-                    aria-label="Recentre on me">&#9678;</button>
-            <button type="button" data-role="mute"
-                    aria-label="Mute voice guidance">&#128266;</button>
+
+        <!-- Guidance chrome is one column: the card, then the manoeuvre after
+             it. A wrapper rather than two absolute boxes, so a two-line
+             instruction pushes the "then" pill down instead of under the card. -->
+        <div class="mm-hud">
+            <section class="mm-nav" data-role="nav" data-tone="info" hidden>
+                <div class="mm-nav__glyph" data-role="glyph" hidden></div>
+                <div class="mm-nav__text">
+                    <div class="mm-nav__distance" data-role="distance" hidden></div>
+                    <div class="mm-nav__instruction" data-role="banner"></div>
+                </div>
+            </section>
+            <div class="mm-then" data-role="then" hidden></div>
         </div>
+
+        <div class="mm-rail">
+            <button type="button" data-role="mute" aria-label="Mute voice guidance"></button>
+            <button type="button" data-role="recenter" aria-label="Recentre on me"></button>
+        </div>
+
+        <div class="mm-speed" data-role="speed" hidden>
+            <strong data-role="speed-value">0</strong><span>km/h</span>
+        </div>
+
+        <section class="mm-sheet" data-role="sheet" data-snap="peek" hidden>
+            <header class="mm-sheet__grip" data-role="sheet-grip"
+                    aria-label="Drag to resize the trip panel">
+                <span></span>
+            </header>
+            <!-- The trip's inputs, in the sheet rather than on the page: there is
+                 nothing above the map any more (ADR 0013 phase 3). A real form
+                 element, so Enter submits and phones offer their keyboards. -->
+            <form class="mm-plan" data-role="plan-pane" hidden>
+                <div class="mm-plan__fields">
+                    <label class="mm-plan__field">
+                        <span>From</span>
+                        <input data-role="plan-start" type="text" autocomplete="off"
+                               enterkeyhint="next" maxlength="120"
+                               placeholder="A town or an address">
+                    </label>
+                    <label class="mm-plan__field">
+                        <span>To</span>
+                        <input data-role="plan-to" type="text" autocomplete="off"
+                               enterkeyhint="go" maxlength="120"
+                               placeholder="A town or an address">
+                    </label>
+                </div>
+                <p class="mm-plan__error" data-role="plan-error" hidden></p>
+                <button class="mm-plan__go" data-role="plan-go" type="submit">
+                    Plan route
+                </button>
+                <details class="mm-plan__more" data-role="plan-more">
+                    <summary>
+                        <!-- Fuel pump, inline like the turn glyphs: an icon font or
+                             a CDN request would be another thing to trust. -->
+                        <svg class="mm-plan__icon" viewBox="0 0 24 24" fill="none"
+                             stroke="currentColor" stroke-width="2"
+                             stroke-linecap="round" stroke-linejoin="round"
+                             aria-hidden="true">
+                            <path d="M6 21V6a3 3 0 0 1 3-3h2a3 3 0 0 1 3 3v15"/>
+                            <path d="M4 21h12"/>
+                            <path d="M8 8h4"/>
+                            <path d="M14 11h2a2 2 0 0 1 2 2v3.5a1.9 1.9 0 0 0 3.8 0V8.5L19 5"/>
+                        </svg>
+                        <span>Fuel &amp; options</span>
+                    </summary>
+                    <div class="mm-plan__grid">
+                        <label class="mm-plan__field">
+                            <span>Tank (L)</span>
+                            <input data-role="plan-tank" type="number"
+                                   inputmode="numeric" step="5">
+                        </label>
+                        <div class="mm-plan__row">
+                            <label class="mm-plan__field">
+                                <span data-role="plan-economy-label">Economy (km/L)</span>
+                                <input data-role="plan-economy" type="number"
+                                       inputmode="decimal" step="0.5">
+                            </label>
+                            <!-- Converts what is already in the field, rather than
+                                 just relabelling it: type 15, tap, read 6.7. -->
+                            <button class="mm-plan__unit" data-role="plan-unit"
+                                    type="button" aria-label="Switch fuel-economy units">km/L</button>
+                        </div>
+                        <label class="mm-plan__field">
+                            <span>Alternatives</span>
+                            <select data-role="plan-radius"></select>
+                        </label>
+                    </div>
+                    <p class="mm-plan__range" data-role="plan-range"></p>
+                    <label class="mm-plan__toggle">
+                        <input data-role="plan-incidents" type="checkbox">
+                        <span>Show live incidents</span>
+                    </label>
+                    <label class="mm-plan__toggle">
+                        <input data-role="plan-avoid" type="checkbox">
+                        <span>Avoid blocked roads (live)</span>
+                    </label>
+                </details>
+            </form>
+            <div class="mm-sheet__head" data-role="trip-head">
+                <div class="mm-sheet__stats">
+                    <strong class="mm-sheet__eta" data-role="eta"></strong>
+                    <span class="mm-sheet__sub" data-role="eta-sub"></span>
+                </div>
+                <div class="mm-sheet__actions" data-role="sheet-actions">
+                    <button type="button" data-role="edit" hidden>Edit trip</button>
+                    <button type="button" data-role="recalc" hidden>Recalculate</button>
+                    <button type="button" data-role="start" hidden>Start navigation</button>
+                </div>
+                <!-- The trip's own totals (fuel, stops) sit below the actions:
+                     the sheet leads with the answer, not with the paperwork. -->
+                <p class="mm-sheet__title" data-role="sheet-title"></p>
+            </div>
+            <div class="mm-sheet__rows" data-role="sheet-rows"></div>
+        </section>
     </div>
 """
+
+def component_js():
+    """The island's module: pure maths first, then the DOM/MapLibre half.
+
+    Concatenated rather than imported. Streamlit loads this as its own module,
+    where a relative ``import "./map_math.js"`` cannot resolve — the only base
+    URL available is the CDN. One module scope also means the ``export`` keywords
+    in map_math.js are simply inert at runtime, while still making the file
+    importable by ``node --test``.
+    """
+    return "\n".join(
+        (UI_DIR / name).read_text(encoding="utf-8")
+        for name in ("map_math.js", "map_component.js")
+    )
+
+
+def component_css():
+    """Tokens first, then the island's rules. One stylesheet, no ``@import``.
+
+    The component's CSS is mounted in a shadow root, so an ``@import`` of a
+    sibling file would have no URL to resolve against — same constraint as the JS.
+    """
+    return "\n".join(
+        (UI_DIR / name).read_text(encoding="utf-8")
+        for name in ("tokens.css", "map_component.css")
+    )
+
 
 MAP_COMPONENT = st.components.v2.component(
     "mappymakey_map",
     html=_MAP_HTML,
-    css=(UI_DIR / "map_component.css").read_text(encoding="utf-8"),
-    js=(UI_DIR / "map_component.js").read_text(encoding="utf-8"),
+    css=component_css(),
+    js=component_js(),
 )
 
 

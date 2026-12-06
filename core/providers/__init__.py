@@ -35,8 +35,15 @@ TRAFFIC_PROVIDERS = {
 }
 
 
-def _pick(env_name, default, registry):
-    choice = (os.getenv(env_name) or default).strip().lower()
+def _pick(env_name, default, registry, requested=None):
+    """Resolve a provider, preferring an explicitly requested one over config.
+
+    ``requested`` has to win over the environment: the outage fallback asks for a
+    *named* provider, and when the env var took precedence that request returned
+    the primary again — so ``_fallback`` saw ``fallback.name == provider.name``
+    and re-raised, and the fallback silently never fired.
+    """
+    choice = (requested or os.getenv(env_name) or default).strip().lower()
     provider = registry.get(choice)
     if provider is None:
         raise ProviderUnavailable(
@@ -47,24 +54,18 @@ def _pick(env_name, default, registry):
 
 
 def get_routing_provider(name=None):
-    """The configured `RoutingProvider` (default: ors)."""
-    if name:
-        return _pick("ROUTING_PROVIDER", name, ROUTING_PROVIDERS)
-    return _pick("ROUTING_PROVIDER", "ors", ROUTING_PROVIDERS)
+    """The configured `RoutingProvider` (default: ors), or the named one."""
+    return _pick("ROUTING_PROVIDER", "ors", ROUTING_PROVIDERS, name)
 
 
 def get_places_provider(name=None):
-    """The configured `PlacesProvider` (default: ors)."""
-    if name:
-        return _pick("PLACES_PROVIDER", name, PLACES_PROVIDERS)
-    return _pick("PLACES_PROVIDER", "ors", PLACES_PROVIDERS)
+    """The configured `PlacesProvider` (default: ors), or the named one."""
+    return _pick("PLACES_PROVIDER", "ors", PLACES_PROVIDERS, name)
 
 
 def get_traffic_provider(name=None):
-    """The configured `TrafficProvider` (default: local feed)."""
-    if name:
-        return _pick("TRAFFIC_PROVIDER", name, TRAFFIC_PROVIDERS)
-    return _pick("TRAFFIC_PROVIDER", "local", TRAFFIC_PROVIDERS)
+    """The configured `TrafficProvider` (default: the local feed), or the named one."""
+    return _pick("TRAFFIC_PROVIDER", "local", TRAFFIC_PROVIDERS, name)
 
 
 __all__ = [

@@ -11,7 +11,6 @@ import requests
 import streamlit as st
 
 from alternatives import nearby_alternatives, reroute_with_replacement, station_key
-from links import station_url
 from routing import redact_secrets
 from shell import bump_route_revision, clear_stop_selection
 from station_view import STATION_OPTIONS_COMPONENT, nothing_found_message
@@ -112,7 +111,7 @@ def _alternatives_for(route, index, stop, alternatives_radius):
 
 
 def render_stop_panel(route, selection, alternatives_radius):
-    """The panel under the map for the open stop: back, maps link, alternatives."""
+    """The panel under the map for the open stop: back, then the alternatives."""
     stop = selection.stop
     if stop is None:
         return
@@ -122,24 +121,12 @@ def render_stop_panel(route, selection, alternatives_radius):
         f"{stop['name']}"
     )
     st.caption("Hover over a station to highlight its location on the map.")
-    back_column, maps_column, _ = st.columns([1, 1, 3], gap="small")
-    with back_column:
-        st.button(
-            "← Back to full route",
-            key="back-to-route",
-            on_click=clear_stop_selection,
-            help="Return to the whole route without changing this fuel stop.",
-            width="stretch",
-        )
-    with maps_column:
-        st.link_button(
-            "Open in Google Maps",
-            station_url(stop),
-            key="google-maps-link",
-            icon=":material/open_in_new:",
-            help="Opens this station in Google Maps in a new tab.",
-            width="stretch",
-        )
+    st.button(
+        "← Back to full route",
+        key="back-to-route",
+        on_click=clear_stop_selection,
+        help="Return to the whole route without changing this fuel stop.",
+    )
 
     if st.session_state.get("station_alternative_error"):
         st.error(st.session_state["station_alternative_error"])

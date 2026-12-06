@@ -305,7 +305,7 @@ def test_recent_incidents_filters_old_entries():
     assert stale not in kept
 
 
-@patch("incidents.requests.get")
+@patch("core.http.get")
 def test_fetch_incidents_reads_feed_key(mock_get):
     response = Mock()
     response.json.return_value = {
@@ -320,7 +320,7 @@ def test_fetch_incidents_reads_feed_key(mock_get):
     assert items[0]["tier"] == incidents.TIER_EXACT
 
 
-@patch("incidents.requests.get")
+@patch("core.http.get")
 def test_fetch_incidents_drops_duplicate_events(mock_get):
     """The live feed lists the same roadworks twice under different ids."""
     duplicate = {

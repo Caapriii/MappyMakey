@@ -86,6 +86,33 @@ def test_the_more_precise_coordinates_win():
     assert merged[0]["approx"] is False
 
 
+def test_geometry_is_kept_when_the_source_without_it_comes_first():
+    """Only the vendor surveys the road; a merge must not lose that."""
+    stretch = [(-26.0, 28.0), (-26.02, 28.02)]
+    merged = merge_incidents(
+        [
+            ("trafficlive", [item(id="live-1")]),
+            ("tomtom", [item(id="tomtom-1", line=stretch)]),
+        ]
+    )
+
+    assert merged[0]["line"] == stretch
+
+
+def test_two_surveyed_stretches_do_not_stack():
+    """Same precision on both sides: keep one stretch, never a list of them."""
+    first = [(-26.0, 28.0), (-26.01, 28.01)]
+    second = [(-26.0, 28.0), (-26.02, 28.02)]
+    merged = merge_incidents(
+        [
+            ("tomtom", [item(id="tomtom-1", line=first)]),
+            ("trafficlive", [item(id="live-1", line=second)]),
+        ]
+    )
+
+    assert merged[0]["line"] == first
+
+
 def test_events_outside_the_radius_stay_separate():
     merged = merge_incidents(
         [

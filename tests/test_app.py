@@ -6,11 +6,17 @@ import pytest
 import requests
 from streamlit.testing.v1 import AppTest
 
+import sheet_model
 from alternatives import ALT_RADIUS_KM
 from incidents import normalize_item
-from links import station_url, trip_url
 
 APP_SCRIPT = Path(__file__).resolve().parent.parent / "app.py"
+
+
+def _sheet_text(route):
+    """Everything the island's bottom sheet says about this route."""
+    return " ".join(row["text"] for row in sheet_model.status_rows(route))
+
 KM_PER_DEGREE_LON = 111.19492664455873
 
 
@@ -136,45 +142,19 @@ def test_back_button_returns_to_the_full_route_when_no_alternative_fits():
     )
 
 
-def test_economy_unit_switches_between_km_per_litre_and_litres_per_100km():
-    app = AppTest.from_file(str(APP_SCRIPT), default_timeout=60)
-    app.run()
-
-    assert app.number_input(key="economy-value").value == pytest.approx(12.0)
-    assert any("about 720 km" in info.value for info in app.info)
-
-    app.radio(key="economy-unit").set_value("L/100km").run()
-
-    # The number converts; the range it implies must not change.
-    assert app.number_input(key="economy-value").value == pytest.approx(
-        8.333,
-        abs=0.01,
-    )
-    assert any("about 720 km" in info.value for info in app.info)
-
-    app.number_input(key="economy-value").set_value(10.0).run()
-
-    assert any("about 600 km" in info.value for info in app.info)
-
-    app.radio(key="economy-unit").set_value("km/L").run()
-
-    assert app.number_input(key="economy-value").value == pytest.approx(10.0)
-
-
-def test_selected_stop_offers_a_google_maps_link():
+def test_selected_stop_panel_offers_only_the_route_and_its_alternatives():
+    """No external map hand-off: the stop panel is Back + the picker (ADR 0015)."""
     app = _app_with_selected_stop()
-    stop = _route()["stops"][0]
 
     with patch("alternatives.fuel_stations_within_radius", return_value=[]):
         app.run()
 
-    link = app.link_button(key="google-maps-link")
     assert [str(exception.value) for exception in app.exception] == []
-    assert link.value == "Open in Google Maps"
-    assert link.proto.url == station_url(stop)
+    assert app.button(key="back-to-route").label == "← Back to full route"
+    assert [link.key for link in app.link_button] == []
 
 
-def test_google_maps_link_disappears_after_back():
+def test_back_returns_to_the_full_route():
     app = _app_with_selected_stop()
 
     with patch("alternatives.fuel_stations_within_radius", return_value=[]):
@@ -182,9 +162,10 @@ def test_google_maps_link_disappears_after_back():
         app.button(key="back-to-route").click().run()
 
     assert [str(exception.value) for exception in app.exception] == []
-    keys = [link.key for link in app.link_button]
-    assert "google-maps-link" not in keys
-    assert "trip-maps-link" in keys
+    # The panel is gone, so its button is too.
+    assert "back-to-route" not in [button.key for button in app.button]
+    # Nothing in the page links out to a maps app, before or after.
+    assert [link.key for link in app.link_button] == []
 
 
 def test_returning_to_the_same_stop_reuses_the_cached_alternatives():
@@ -207,24 +188,21 @@ def test_returning_to_the_same_stop_reuses_the_cached_alternatives():
     ] == ["Safety stop"]
 
 
-def test_trip_link_matches_the_planned_route():
+def test_the_trip_is_summarised_in_the_sheet_without_a_handoff():
     app = _app_with_selected_stop()
     route = _route()
 
     with patch("alternatives.fuel_stations_within_radius", return_value=[]):
         app.run()
 
-    link = app.link_button(key="trip-maps-link")
     assert [str(exception.value) for exception in app.exception] == []
-    assert link.value == "Import route to Google Maps"
-    assert link.proto.url == trip_url(
-        route["start"],
-        route["stops"],
-        route["end"],
-    )
+    sheet = sheet_model.trip_sheet(route)
+    assert sheet["title"].startswith(f"{route['distance_km']:.0f} km")
+    assert "actions" not in sheet
 
 
-def test_summary_collapses_to_two_lines():
+def test_summary_is_one_line_in_the_sheet_not_a_row_of_metrics():
+    """The headline moved into the island's sheet (ADR 0013, phase 2)."""
     app = _app_with_selected_stop()
 
     with patch("alternatives.fuel_stations_within_radius", return_value=[]):
@@ -232,25 +210,60 @@ def test_summary_collapses_to_two_lines():
 
     assert [str(exception.value) for exception in app.exception] == []
     assert len(app.metric) == 0
-    assert any(
+    # Nothing on the page repeats the sheet's headline.
+    assert not any(
         "km" in markdown.value and "fuel stop" in markdown.value
         for markdown in app.markdown
     )
-    assert any(
-        caption.value.startswith("stops at km")
-        for caption in app.caption
-    )
+    headline = sheet_model.trip_headline(app.session_state["route"])
+    assert "km" in headline and "fuel stop" in headline
+    # The details live in the sheet, not on the page.
+    assert "stops at km" in _sheet_text(app.session_state["route"])
+
+
+def _plan(app, start="Sinoville", destination="Saldanha", tank=60):
+    """Plan through the sheet's trigger, without a browser.
+
+    The sheet's Plan button sets a component trigger; the page handler parks that
+    request in session state, so seeding it here exercises the same path the
+    button does (ADR 0013 phase 3).
+    """
+    app.session_state["plan-request"] = {
+        "id": "test",
+        "seq": app.session_state.get("_plan_seq", 0) + 1,
+        "start": start,
+        "destination": destination,
+        "tank": tank,
+        "economy": 12.0,
+        "unit": "km/L",
+        "radius": ALT_RADIUS_KM,
+        "incidents": True,
+        "avoid": True,
+    }
+    app.session_state["_plan_seq"] = app.session_state["plan-request"]["seq"]
+    # The trigger is only read during a run, so seeding without running plans
+    # nothing — which is exactly the mistake this comment is here to prevent.
+    app.run()
 
 
 def test_radius_selector_refetches_with_the_chosen_radius():
+    """The radius is a plan input now, so it arrives with the inputs."""
     app = _app_with_selected_stop()
+    app.session_state["plan-inputs"] = {
+        "start": "",
+        "destination": "",
+        "tank_size": 60,
+        "economy_km_per_l": 12.0,
+        "alternatives_radius": 10.0,
+        "show_incidents": True,
+        "avoid_blocked": True,
+    }
 
     with patch(
         "alternatives.fuel_stations_within_radius",
         return_value=[_candidate("Safety stop", 80.5)],
     ) as search:
         app.run()
-        app.selectbox(key="alternatives-radius").set_value(10.0).run()
 
     assert [str(exception.value) for exception in app.exception] == []
     assert search.call_args.kwargs["radius_km"] == 10.0
@@ -281,24 +294,18 @@ def test_fuel_plan_flows_through_the_corridor_search():
     with (
         patch("routing.geocode", side_effect=[(0.0, 0.0), (0.0, 2.0)]),
         patch("routing.get_route", return_value=routed),
-        patch("Garages.stations_along_route", return_value=stations),
-        patch("Garages.get_fuel_station_details", return_value=[details]),
+        patch("stations.stations_along_route", return_value=stations),
+        patch("station_details.get_fuel_station_details", return_value=[details]),
         patch("incidents.fetch_incidents", return_value=[]),
     ):
         app.run()
-        app.text_input[0].set_value("Sinoville")
-        app.text_input[1].set_value("Saldanha")
-        app.number_input[0].set_value(10)
-        app.button(key="plan-route").click().run()
+        _plan(app, tank=10)
 
     assert [str(exception.value) for exception in app.exception] == []
     route = app.session_state["route"]
     assert route["fuel_corridor_incomplete"] is False
     assert [stop["name"] for stop in route["stops"]] == ["First", "Second"]
-    assert not any(
-        "corridor could not be searched" in caption.value
-        for caption in app.caption
-    )
+    assert "corridor could not be searched" not in _sheet_text(route)
 
 
 def test_fuel_timeout_keeps_the_route_and_explains_itself():
@@ -308,24 +315,25 @@ def test_fuel_timeout_keeps_the_route_and_explains_itself():
         patch("routing.geocode", side_effect=[(0.0, 0.0), (0.0, 2.0)]),
         patch("routing.get_route", return_value=_route()),
         patch(
-            "Garages.stations_along_route",
+            "stations.stations_along_route",
             side_effect=requests.Timeout("read timed out"),
         ),
         patch("incidents.fetch_incidents", return_value=[]),
     ):
         app.run()
-        app.text_input[0].set_value("Sinoville")
-        app.text_input[1].set_value("Saldanha")
-        app.button(key="plan-route").click().run()
+        _plan(app)
 
     assert [str(exception.value) for exception in app.exception] == []
     route = app.session_state["route"]
     assert route["stops"] == []
     assert "did not respond in time" in route["fuel_plan_error"]
     assert route["points"] == _route()["points"]
-    assert [
-        warning.proto.title for warning in app.warning
-    ] == ["Fuel planning unavailable"]
+    warnings = [
+        row["title"]
+        for row in sheet_model.status_rows(app.session_state["route"])
+        if row["tone"] == "warn"
+    ]
+    assert warnings == ["Fuel planning unavailable"]
 
 
 def test_live_incidents_are_attached_to_the_planned_route():
@@ -353,21 +361,16 @@ def test_live_incidents_are_attached_to_the_planned_route():
     with (
         patch("routing.geocode", side_effect=[(0.0, 0.0), (0.0, 2.0)]),
         patch("routing.get_route", return_value=routed),
-        patch("Garages.stations_along_route", return_value=[]),
+        patch("stations.stations_along_route", return_value=[]),
         patch("incidents.fetch_incidents", return_value=[incident]),
     ):
         app.run()
-        app.text_input[0].set_value("Sinoville")
-        app.text_input[1].set_value("Saldanha")
-        app.number_input[0].set_value(10)
-        app.button(key="plan-route").click().run()
+        _plan(app, tank=10)
 
     assert [str(exception.value) for exception in app.exception] == []
     incidents_on_route = app.session_state["route"]["incidents"]
     assert [item["id"] for item in incidents_on_route] == ["evt-1"]
-    assert any(
-        "1 live traffic incident" in caption.value for caption in app.caption
-    )
+    assert "1 live traffic incident" in _sheet_text(app.session_state["route"])
 
 
 def _live_closure(lat=-26.0, lon=28.05):
@@ -405,13 +408,11 @@ def test_a_short_live_detour_is_taken_and_explained():
     with (
         patch("routing.geocode", side_effect=[(0.0, 0.0), (0.0, 2.0)]),
         patch("routing.get_route", side_effect=[plain, detour]),
-        patch("Garages.stations_along_route", return_value=[]),
+        patch("stations.stations_along_route", return_value=[]),
         patch("incidents.fetch_incidents", return_value=[_live_closure()]),
     ):
         app.run()
-        app.text_input[0].set_value("Sinoville")
-        app.text_input[1].set_value("Saldanha")
-        app.button(key="plan-route").click().run()
+        _plan(app)
 
     assert [str(exception.value) for exception in app.exception] == []
     route = app.session_state["route"]
@@ -421,10 +422,7 @@ def test_a_short_live_detour_is_taken_and_explained():
     assert route["incident_detour"]["blockages_after"] == 0
     # The list describes the road actually driven, not the one we left.
     assert route["incidents"] == []
-    assert any(
-        "Live detour: avoided 1 blockage" in caption.value
-        for caption in app.caption
-    )
+    assert "Live detour: avoided 1 blockage" in _sheet_text(route)
 
 
 def test_a_expensive_live_detour_is_refused_and_explained():
@@ -435,13 +433,11 @@ def test_a_expensive_live_detour_is_refused_and_explained():
     with (
         patch("routing.geocode", side_effect=[(0.0, 0.0), (0.0, 2.0)]),
         patch("routing.get_route", side_effect=[plain, far]),
-        patch("Garages.stations_along_route", return_value=[]),
+        patch("stations.stations_along_route", return_value=[]),
         patch("incidents.fetch_incidents", return_value=[_live_closure()]),
     ):
         app.run()
-        app.text_input[0].set_value("Sinoville")
-        app.text_input[1].set_value("Saldanha")
-        app.button(key="plan-route").click().run()
+        _plan(app)
 
     assert [str(exception.value) for exception in app.exception] == []
     route = app.session_state["route"]
@@ -450,9 +446,7 @@ def test_a_expensive_live_detour_is_refused_and_explained():
     assert route["incident_detour"]["refused"] == "budget"
     assert route["incident_detour"]["skipped_extra_km"] == 200.0
     assert [item["id"] for item in route["incidents"]] == ["evt-closure"]
-    assert any(
-        "Kept the direct route" in caption.value for caption in app.caption
-    )
+    assert "Kept the direct route" in _sheet_text(route)
 
 
 def test_a_trip_longer_than_the_router_allows_says_so():
@@ -463,22 +457,17 @@ def test_a_trip_longer_than_the_router_allows_says_so():
     with (
         patch("routing.geocode", side_effect=[(0.0, 0.0), (0.0, 2.0)]),
         patch("routing.get_route", return_value=plain),
-        patch("Garages.stations_along_route", return_value=[]),
+        patch("stations.stations_along_route", return_value=[]),
         patch("incidents.fetch_incidents", return_value=[_live_closure()]),
     ):
         app.run()
-        app.text_input[0].set_value("Sinoville")
-        app.text_input[1].set_value("Saldanha")
-        app.button(key="plan-route").click().run()
+        _plan(app)
 
     assert [str(exception.value) for exception in app.exception] == []
     route = app.session_state["route"]
     assert route["distance_km"] == 240.0
     assert route["incident_detour"]["refused"] == "too-long"
-    assert any(
-        "live rerouting is limited to" in caption.value
-        for caption in app.caption
-    )
+    assert "live rerouting is limited to" in _sheet_text(route)
 
 
 

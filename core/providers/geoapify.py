@@ -18,6 +18,7 @@ import os
 
 import requests
 
+from .. import http
 from .base import ProviderUnavailable, timed
 
 API_KEY_ENV = "GEOAPI_API_KEY"
@@ -53,7 +54,7 @@ class GeoapifyPlacesProvider:
         response = timed(
             self.name,
             "geocode",
-            lambda: requests.get(
+            lambda: http.get(
                 GEOCODE_URL,
                 params={
                     "text": text,
@@ -103,7 +104,7 @@ class GeoapifyRoutingProvider:
         response = timed(
             self.name,
             "routing",
-            lambda: requests.get(
+            lambda: http.get(
                 ROUTING_URL,
                 params={
                     "apiKey": api_key(),

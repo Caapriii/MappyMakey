@@ -2,15 +2,10 @@
 
 import requests
 
-from Garages import (
-    RANGE_TOLERANCE_KM,
-    cumulative_km,
-    fuel_stations_within_radius,
-    get_fuel_station_details,
-    haversine_km,
-    nearest_route_position,
-    route_prefix,
-)
+from fuel_planner import RANGE_TOLERANCE_KM
+from geo import cumulative_km, haversine_km, nearest_route_position, route_prefix
+from station_details import get_fuel_station_details
+from stations import fuel_stations_within_radius
 from routing import get_route, redact_secrets
 
 ALT_RADIUS_KM = 5.0

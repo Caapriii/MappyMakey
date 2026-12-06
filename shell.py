@@ -10,56 +10,20 @@ import streamlit as st
 # desktop browser shows exactly the layout the driver gets, and reclaim the
 # vertical space Streamlit spends on chrome.
 MOBILE_SHELL_CSS = """
-.stMainBlockContainer { max-width: 430px; padding: 0.5rem 0.75rem 4rem; }
+/* The map is the app: the page is one thin bar above it, and the map takes the
+   rest of the screen. Tight padding, no page background competing with the map. */
+.stMainBlockContainer { max-width: 430px; padding: 0.4rem 0.6rem 0.6rem; }
 [data-testid="stHeader"] { display: none; }
 [data-testid="stToolbar"] { display: none; }
 footer { display: none; }
-"""
-
-# Google-branded styling for the single link button in the stop panel. Scoped
-# to its widget key so no other element is affected.
-GOOGLE_MAPS_BUTTON_CSS = """
-<style>
-div[class*="-maps-link"] a[data-testid="stLinkButton"],
-div[class*="_maps_link"] a[data-testid="stLinkButton"] {
-    background:
-        linear-gradient(#4285F4, #4285F4) padding-box,
-        linear-gradient(
-            90deg,
-            #4285F4 0 25%,
-            #EA4335 25% 50%,
-            #FBBC05 50% 75%,
-            #34A853 75% 100%
-        ) border-box !important;
-    border: 2px solid transparent !important;
-    font-weight: 600;
-}
-div[class*="-maps-link"] a[data-testid="stLinkButton"],
-div[class*="-maps-link"] a[data-testid="stLinkButton"] *,
-div[class*="_maps_link"] a[data-testid="stLinkButton"],
-div[class*="_maps_link"] a[data-testid="stLinkButton"] * {
-    color: #FFFFFF !important;
-}
-div[class*="-maps-link"] a[data-testid="stLinkButton"]:hover,
-div[class*="_maps_link"] a[data-testid="stLinkButton"]:hover {
-    background:
-        linear-gradient(#3367D6, #3367D6) padding-box,
-        linear-gradient(
-            90deg,
-            #4285F4 0 25%,
-            #EA4335 25% 50%,
-            #FBBC05 50% 75%,
-            #34A853 75% 100%
-        ) border-box !important;
-}
-</style>
+/* Vertical rhythm Streamlit adds between blocks is dead space on a phone. */
+[data-testid="stVerticalBlock"] { gap: 0.4rem; }
 """
 
 
 def inject_shell_css():
     """Apply the phone shell. Must run after ``st.set_page_config``."""
     st.markdown(f"<style>{MOBILE_SHELL_CSS}</style>", unsafe_allow_html=True)
-    st.markdown(GOOGLE_MAPS_BUTTON_CSS, unsafe_allow_html=True)
 
 
 def install_session_defaults():

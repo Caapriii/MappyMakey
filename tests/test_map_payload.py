@@ -12,6 +12,7 @@ import pytest
 
 from incidents import TIER_EXACT
 from map_payload import (
+    PAYLOAD_SCHEMA_VERSION,
     bounds_of,
     build_payload,
     circle_geojson,
@@ -195,6 +196,63 @@ def test_incident_features_skip_incidents_without_coordinates():
     assert features == []
 
 
+def test_incident_features_carry_the_road_stretch_in_geojson_order():
+    """The line draws the road; the point still anchors the popup."""
+    incidents = [
+        {
+            "category": "closure",
+            "lat": -26.1,
+            "lon": 28.05,
+            "tier": TIER_EXACT,
+            "magnitude": 3,
+            "line": [(-26.1, 28.05), (-26.2, 28.06)],
+        },
+        # One coordinate is not a stretch, so there is nothing to draw.
+        {
+            "category": "crash",
+            "lat": -27.0,
+            "lon": 27.0,
+            "line": [(-27.0, 27.0)],
+        },
+        # The community feed has no geometry at all.
+        {"category": "crash", "lat": -28.0, "lon": 26.0},
+    ]
+    features = incident_features(incidents, lambda incident: "#c62828", None, TIER_EXACT)
+
+    assert features[0]["line"] == [[28.05, -26.1], [28.06, -26.2]]
+    assert features[0]["magnitude"] == 3.0
+    assert features[1]["line"] is None
+    assert features[2]["line"] is None
+    # Never None: it feeds map["line-width"] as a number.
+    assert features[2]["magnitude"] == 0.0
+
+
+def test_the_payload_is_versioned_in_both_shapes():
+    """The island reads this contract; a silent shape change breaks it (ADR 0013)."""
+    empty = build_payload(None)
+    full = build_payload(ROUTE)
+
+    assert empty["schema_version"] == PAYLOAD_SCHEMA_VERSION
+    assert full["schema_version"] == PAYLOAD_SCHEMA_VERSION
+    assert empty["empty"] is True
+    assert "empty" not in full
+
+
+def test_the_sheet_rides_in_the_payload():
+    """The island renders sheet content Python wrote (ADR 0013, phase 2)."""
+    sheet = {
+        "title": "240 km · 3.0 h · 24 L",
+        "rows": [{"text": "stops at km 96", "tone": "note", "title": None}],
+    }
+
+    payload = build_payload(ROUTE, sheet=sheet)
+
+    assert payload["sheet"] == sheet
+    # Absent rather than null when there is nothing to show, so the island's
+    # `payload.sheet` check stays a single truthiness test.
+    assert "sheet" not in build_payload(ROUTE)
+
+
 def test_build_payload_is_json_serialisable():
     """Streamlit ships the payload over the wire as JSON."""
     payload = build_payload(ROUTE)
@@ -218,7 +276,24 @@ def test_build_payload_carries_the_route_and_endpoints():
 
 
 def test_build_payload_without_a_route_is_empty():
-    assert build_payload(None) == {"mode": "plan", "empty": True}
+    assert build_payload(None) == {
+        "mode": "plan",
+        "schema_version": PAYLOAD_SCHEMA_VERSION,
+        "empty": True,
+        "frame_px": 0,
+    }
+
+
+def test_the_payload_carries_the_height_the_page_gave_the_island():
+    """The frame is what reserves room for anything rendered below the map.
+
+    The island fills the frame or the visible screen, whichever is smaller
+    (ADR 0017) — so it has to be told the frame rather than guessing a reserve.
+    """
+    assert build_payload(ROUTE)["frame_px"] == 0
+    assert build_payload(ROUTE, frame_px=900)["frame_px"] == 900
+    # The empty shape carries it too, so the island needs one check, not two.
+    assert build_payload(None, frame_px=620)["frame_px"] == 620
 
 
 def test_build_payload_focuses_the_search_radius_when_a_stop_is_selected():

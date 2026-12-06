@@ -5,11 +5,15 @@ takes values, calls :mod:`trip_data`, and writes to ``st.session_state`` (or the
 route dict) so the page can render an answer.
 """
 
+import contextlib
+import time
+
 import requests
 import streamlit as st
 
-import Garages
 import alternatives
+import fuel_planner
+import geo
 import incidents
 import routing
 import trip_data
@@ -18,8 +22,18 @@ from shell import bump_route_revision, clear_stop_selection
 from station_view import unreachable_point_message
 
 # Live traffic incidents.
-INCIDENT_CORRIDOR_KM = 10.0
+#
+# 1 km, not 10: an incident off this road is not on this drive, and drawing it as
+# a line would paint a closure onto a road the driver is not using. This is the
+# distance from the route at which an incident counts as being on it — the road
+# plus its shoulders, which also absorbs a point reported at the middle of a
+# junction rather than on the carriageway itself.
+INCIDENT_CORRIDOR_KM = 1.0
 INCIDENT_FRESH_MINUTES = 120
+
+# How far off the line a fuel stop may sit before routing through it is worth a
+# second round trip to the router. 150 m is a forecourt driveway, not a detour.
+STOP_ON_LINE_KM = 0.15
 
 
 def stop_positions(stops):
@@ -159,10 +173,10 @@ def handle_recalc(request, route, show_incidents, avoid_blocked):
     if len(points) < 2:
         return False
 
-    current_km, offset_km = Garages.nearest_route_position(
+    current_km, offset_km = geo.nearest_route_position(
         position,
         points,
-        Garages.cumulative_km(points),
+        geo.cumulative_km(points),
     )
     try:
         with st.spinner("Recalculating from your position..."):
@@ -192,9 +206,9 @@ def handle_recalc(request, route, show_incidents, avoid_blocked):
     # plan, so they go back on whatever geometry the router returned.
     planned["stops"] = remaining_stops
     if remaining_stops:
-        distances = Garages.cumulative_km(planned["points"])
+        distances = geo.cumulative_km(planned["points"])
         for stop in remaining_stops:
-            stop["km"], _ = Garages.nearest_route_position(
+            stop["km"], _ = geo.nearest_route_position(
                 (stop["lat"], stop["lon"]),
                 planned["points"],
                 distances,
@@ -218,6 +232,21 @@ def handle_recalc(request, route, show_incidents, avoid_blocked):
     return True
 
 
+class PlanRejected(Exception):
+    """A plan the app refuses, carrying the sentence the sheet should show.
+
+    Planning used to report failures with ``st.error`` in the page above the map.
+    The sheet is the only surface now (ADR 0013 phase 3), so the message travels
+    as a value and Python decides nothing about how it looks.
+    """
+
+
+# A route is shown as soon as it has a line, and its fuel plan arrives a moment
+# later: `plan_pending` says which half is still running. A 12-second plan that
+# draws the road at two seconds feels like a two-second plan (ADR 0019).
+PLAN_PENDING_FUEL = "fuel"
+
+
 def plan_trip(
     *,
     start,
@@ -227,14 +256,15 @@ def plan_trip(
     show_incidents,
     avoid_blocked,
 ):
-    """Plan one trip from the form's inputs and store it for the next rerun.
+    """Plan the route and its traffic, and show it before the fuel plan is ready.
 
-    Failures are reported in place and leave any previous route untouched, so a
-    driver mid-trip keeps the plan they were following.
+    Returns ``None`` when there is a route to draw (with ``plan_pending`` set when
+    the fuel half is still to come — see :func:`finish_plan`), or the sentence to
+    show in the sheet when nothing could be planned. A failure leaves any previous
+    route untouched, so a driver mid-trip keeps the plan they were following.
     """
     if not (start and destination):
-        st.error("Please enter both a start and a destination.")
-        return
+        return "Please enter both a start and a destination."
     try:
         planned = _planned_route(
             start,
@@ -243,18 +273,52 @@ def plan_trip(
             economy_km_per_l,
             show_incidents,
             avoid_blocked,
+            stop_after_route=True,
         )
+    except PlanRejected as error:
+        return str(error)
     except routing.RoutePointUnreachable as error:
-        st.error(unreachable_point_message(error, [start, destination]))
-        return
+        return unreachable_point_message(error, [start, destination])
     except Exception as error:
-        st.error(f"Something went wrong: {routing.redact_secrets(str(error))}")
-        return
-    if planned is None:
-        return
+        return f"Something went wrong: {routing.redact_secrets(str(error))}"
     st.session_state["route"] = planned
     bump_route_revision()
     clear_stop_selection()
+    return None
+
+
+def finish_plan(route):
+    """The second half: live traffic, fuel stops, the line through them, details.
+
+    Called by the page on the rerun *after* the road was drawn, so the driver is
+    looking at their route while this runs. Returns True when it changed the
+    route.
+    """
+    if not route or route.get("plan_pending") != PLAN_PENDING_FUEL:
+        return False
+
+    tank_size = route.get("tank_size") or 60
+    economy = route.get("economy") or 12.0
+    route = with_live_incidents(
+        route,
+        route["start"],
+        route["end"],
+        route.get("show_incidents", True),
+        route.get("avoid_blocked", True),
+    )
+    # A live detour comes back as a fresh route from the router, so the trip's
+    # own figures have to be put back on it — the sheet reads them.
+    route["tank_size"] = tank_size
+    route["economy"] = economy
+    route["fuel_corridor_incomplete"] = False
+    _plan_fuel(route, tank_size * economy)
+    if route["stops"]:
+        _route_through_stops(route, route["start"], route["end"])
+    _attach_station_details(route)
+    route.pop("plan_pending", None)
+    st.session_state["route"] = route
+    bump_route_revision()
+    return True
 
 
 def _planned_route(
@@ -264,34 +328,81 @@ def _planned_route(
     economy_km_per_l,
     show_incidents,
     avoid_blocked,
+    timings=None,
+    stop_after_route=False,
 ):
-    """Geocode, route, attach traffic, then fuel. ``None`` when a place is unknown."""
-    a = trip_data.cached_geocode(start)
-    b = trip_data.cached_geocode(destination)
-    if a is None or b is None:
-        st.error("Couldn't find one of those places. Try a simpler name.")
-        return None
+    """Geocode, route, attach traffic, then fuel.
 
-    route = trip_data.cached_route(a, b)
+    Raises :class:`PlanRejected` when a place name cannot be resolved — the one
+    failure a driver can fix from the sheet without retrying.
+
+    ``timings`` is an optional dict that each phase adds its wall-clock
+    milliseconds to, so `tools/plan_timing.py` can say where a cold plan spends
+    its thirty seconds without guessing (ADR 0019). It costs one dict write per
+    phase and is free when nobody passes it.
+    """
+    timings = timings if timings is not None else {}
+    phase = _stopwatch(timings)
+
+    with phase("geocode"):
+        a = trip_data.cached_geocode(start)
+        b = trip_data.cached_geocode(destination)
+    if a is None or b is None:
+        raise PlanRejected("Couldn't find one of those places. Try a simpler name.")
+
+    with phase("route"):
+        route = trip_data.cached_route(a, b)
     route["start"] = a
     route["end"] = b
-    route = with_live_incidents(route, a, b, show_incidents, avoid_blocked)
     route["tank_size"] = tank_size
     route["economy"] = economy_km_per_l
     route["fuel_corridor_incomplete"] = False
+    route["incidents"] = []
 
-    _plan_fuel(route, tank_size * economy_km_per_l)
+    if stop_after_route:
+        # The road goes on screen now: traffic and fuel are two more seconds each
+        # and neither changes where the road is. `finish_plan` does the rest on
+        # the next rerun, while the driver is looking at the route.
+        route["stops"] = []
+        route["fuel_failure"] = None
+        route["plan_pending"] = PLAN_PENDING_FUEL
+        # What `finish_plan` needs to finish from, without the page re-sending it.
+        route["show_incidents"] = bool(show_incidents)
+        route["avoid_blocked"] = bool(avoid_blocked)
+        return route
+
+    with phase("incidents"):
+        route = with_live_incidents(route, a, b, show_incidents, avoid_blocked)
+    with phase("fuel"):
+        _plan_fuel(route, tank_size * economy_km_per_l)
     if route["stops"]:
-        _route_through_stops(route, a, b)
-    _attach_station_details(route)
+        with phase("route_through_stops"):
+            _route_through_stops(route, a, b)
+    with phase("station_details"):
+        _attach_station_details(route)
     return route
+
+
+def _stopwatch(timings):
+    """``with phase("name"):`` — adds one elapsed entry to ``timings``."""
+
+    @contextlib.contextmanager
+    def phase(name):
+        started = time.perf_counter()
+        try:
+            yield
+        finally:
+            elapsed = (time.perf_counter() - started) * 1000
+            timings[name] = round(timings.get(name, 0) + elapsed, 1)
+
+    return phase
 
 
 def _plan_fuel(route, range_km):
     """Corridor stations and the fuel plan; failures explain themselves."""
     try:
         stations, corridor_incomplete = trip_data.corridor_stations(route["points"])
-        fuel_plan = Garages.plan_fuel_stops(
+        fuel_plan = fuel_planner.plan_fuel_stops(
             route["points"],
             range_km,
             stations=stations,
@@ -318,8 +429,36 @@ def _plan_fuel(route, range_km):
         route["fuel_corridor_incomplete"] = corridor_incomplete
 
 
+def _stops_are_on_the_line(route):
+    """True when every fuel stop already sits on the route, within a forecourt.
+
+    A station 150 m off the carriageway is "on the way": routing through it comes
+    back with the same road. Beyond that the stop is somewhere a driver has to
+    turn off for, and the line should say so.
+    """
+    points = route.get("points") or []
+    if not points or not route.get("stops"):
+        return False
+    distances = geo.cumulative_km(points)
+    for stop in route["stops"]:
+        _, offset_km = geo.nearest_route_position(
+            (stop["lat"], stop["lon"]),
+            points,
+            distances,
+        )
+        if offset_km > STOP_ON_LINE_KM:
+            return False
+    return True
+
+
 def _route_through_stops(route, start, end):
     """Rebuild the line through the planned stops, snapping if a stop is off-road."""
+    if not route.get("stops") or _stops_are_on_the_line(route):
+        # Nothing to route through, or the line already passes every stop: asking
+        # the router again returns the same geometry and costs 1.3 s of a plan
+        # (ADR 0019). The stops keep the positions the fuel planner gave them.
+        return
+
     snapped_stops = False
     try:
         routed_trip = trip_data.cached_route(
@@ -355,9 +494,9 @@ def _route_through_stops(route, start, end):
     if snapped_stops:
         route["stops_snapped_for_directions"] = True
 
-    distances = Garages.cumulative_km(route["points"])
+    distances = geo.cumulative_km(route["points"])
     for stop in route["stops"]:
-        stop["km"], _ = Garages.nearest_route_position(
+        stop["km"], _ = geo.nearest_route_position(
             (stop["lat"], stop["lon"]),
             route["points"],
             distances,

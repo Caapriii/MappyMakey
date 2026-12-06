@@ -7,7 +7,7 @@ import routing
 from routing import DIRECTIONS_URL, get_route
 
 
-@patch("routing.requests.post")
+@patch("core.http.post")
 def test_get_route_passes_ordered_waypoints(mock_post):
     response = Mock()
     response.json.return_value = {
@@ -54,7 +54,7 @@ def test_get_route_passes_ordered_waypoints(mock_post):
     ]
 
 
-@patch("routing.requests.post")
+@patch("core.http.post")
 def test_get_route_passes_avoid_polygons_and_reads_step_names(mock_post):
     response = Mock()
     response.json.return_value = {
@@ -106,7 +106,7 @@ def test_get_route_passes_avoid_polygons_and_reads_step_names(mock_post):
     ]
 
 
-@patch("routing.requests.post")
+@patch("core.http.post")
 def test_get_route_error_shows_provider_detail_without_request_url(mock_post):
     response = Mock()
     response.status_code = 404
@@ -126,7 +126,7 @@ def test_get_route_error_shows_provider_detail_without_request_url(mock_post):
     assert "https://" not in str(error.value)
 
 
-@patch("routing.requests.get")
+@patch("core.http.get")
 def test_geocode_sends_key_in_auth_header_not_url(mock_get, monkeypatch):
     monkeypatch.setattr(routing, "API_KEY", "private/test+key")
     response = Mock()
@@ -148,7 +148,7 @@ def test_geocode_sends_key_in_auth_header_not_url(mock_get, monkeypatch):
     assert kwargs["params"]["text"] == "Sinoville"
 
 
-@patch("routing.requests.get")
+@patch("core.http.get")
 def test_geocode_error_redacts_api_key_and_request_url(mock_get, monkeypatch):
     monkeypatch.setattr(routing, "API_KEY", "private/test+key")
     response = Mock()
@@ -205,7 +205,7 @@ def test_provider_error_detail_uses_shared_redaction(monkeypatch):
     )
 
 
-@patch("routing.requests.post")
+@patch("core.http.post")
 def test_get_route_sends_a_snap_radius_for_each_point(mock_post):
     response = Mock()
     response.json.return_value = {
@@ -244,7 +244,7 @@ def test_unreachable_point_error_carries_the_coordinate_index():
     assert "drivable road" in str(error.value)
 
 
-@patch("routing.requests.get")
+@patch("core.http.get")
 def test_geocode_prefers_a_layer_over_an_administrative_centroid(mock_get):
     response = Mock()
     response.json.return_value = {
@@ -265,7 +265,7 @@ def test_geocode_prefers_a_layer_over_an_administrative_centroid(mock_get):
     assert mock_get.call_args.kwargs["params"]["size"] == 5
 
 
-@patch("routing.requests.get")
+@patch("core.http.get")
 def test_geocode_falls_back_to_the_top_match_without_a_preferred_layer(
     mock_get,
 ):

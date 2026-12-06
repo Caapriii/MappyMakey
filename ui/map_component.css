@@ -7,9 +7,19 @@
   height: 100%;
   min-height: 320px;
   overflow: hidden;
-  border-radius: 0.5rem;
-  background: #0e1116;
+  border-radius: var(--mm-radius);
+  background: var(--mm-map-bg);
   font-family: var(--st-font, system-ui, sans-serif);
+}
+
+/* Pinned to the visible viewport by applyHeight(): top, left, width and height
+   are measured from `visualViewport`, so the sheet's bottom edge is the screen's.
+   Laid out in the page instead, one browser bar's worth of difference left an
+   empty strip under the sheet on a phone. */
+.mm-map[data-pinned="true"] {
+  position: fixed;
+  z-index: 2;
+  border-radius: 0;
 }
 
 .mm-map__canvas {
@@ -21,132 +31,262 @@
   display: none !important;
 }
 
-/* Next-manoeuvre banner: the only thing a driver needs to read. */
-.mm-banner {
+/* The next manoeuvre. A dark card that spans the top of the map: glyph on the
+   left, the distance at hero size, the instruction under it. This is the only
+   thing a driver has to read, so it outranks everything else on the screen. */
+/* Guidance column: the card and the "then" pill, stacked at the top of the map.
+   Flow, not fixed offsets, so a two-line instruction moves the pill down. */
+.mm-hud {
   position: absolute;
-  top: 0.5rem;
-  left: 0.5rem;
-  right: 0.5rem;
-  z-index: 3;
-  padding: 0.6rem 0.75rem;
-  border-radius: 0.6rem;
-  background: rgba(12, 18, 26, 0.88);
-  color: #f2f6fb;
-  font-size: 1rem;
-  font-weight: 600;
-  line-height: 1.25;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(6px);
-}
-
-.mm-actions {
-  position: absolute;
-  right: 0.5rem;
-  bottom: 0.5rem;
+  top: calc(var(--mm-gutter) + var(--mm-safe-top));
+  left: calc(var(--mm-gutter) + var(--mm-safe-left));
+  right: calc(var(--mm-gutter) + var(--mm-safe-right));
   z-index: 3;
   display: flex;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 0.4rem;
+  pointer-events: none;
 }
 
-.mm-actions button {
-  min-width: 48px;
-  min-height: 48px;
-  padding: 0 0.75rem;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: 0.6rem;
-  background: rgba(12, 18, 26, 0.88);
-  color: #f2f6fb;
-  font-size: 0.9rem;
+.mm-nav {
+  position: static;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.7rem 0.9rem;
+  border-radius: var(--mm-radius-card);
+  background: var(--mm-hud);
+  color: var(--mm-hud-text);
+  box-shadow: var(--mm-shadow-float);
+}
+
+.mm-nav[hidden] {
+  display: none;
+}
+
+.mm-nav__glyph {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 3.2rem;
+  height: 3.2rem;
+  color: var(--mm-hud-text);
+}
+
+.mm-nav__glyph svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.mm-nav__text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+/* The number is the instruction's subject, not a prefix to a sentence. */
+.mm-nav__distance {
+  font-size: var(--mm-font-hero);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.mm-nav__instruction {
+  font-size: var(--mm-font-lead);
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--mm-hud-muted);
+  /* OSM and vendor prose can be long; two lines is the most the card may take
+     before it starts covering the road ahead. */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* A countdown, a failure or a "you have arrived" is a different message from a
+   turn, so the card loses the number's prominence for it. */
+.mm-nav[data-tone="alert"] {
+  background: var(--mm-alert-bg);
+  border: 1px solid var(--mm-alert-border);
+  color: var(--mm-alert-text);
+}
+
+.mm-nav[data-tone="alert"] .mm-nav__instruction {
+  color: var(--mm-alert-text);
   font-weight: 600;
-  cursor: pointer;
-  backdrop-filter: blur(6px);
 }
 
-.mm-actions button[data-active="true"] {
-  border-color: #ff6b6b;
-  color: #ffd7d7;
+.mm-nav[data-tone="alert"] .mm-nav__distance {
+  font-size: var(--mm-font-lead);
+  font-weight: 600;
 }
 
-/* Off-route: the one thing a lost driver must be able to hit without aiming. */
-.mm-actions button[data-role="recalc"] {
-  border-color: #ff9800;
-  background: rgba(74, 42, 8, 0.92);
-  color: #ffe0b2;
+.mm-nav[data-tone="done"] {
+  background: var(--mm-surface-solid);
 }
 
-.mm-banner[data-alert="true"] {
-  background: rgba(96, 16, 16, 0.92);
-  border: 1px solid rgba(255, 138, 128, 0.55);
-  color: #ffe9e7;
+/* "Then ..." sits directly under the card, out of the eye's path but readable.
+   Two lines rather than an ellipsis: TomTom's sentences run long ("Turn right
+   onto Justice Mahomed Street toward O R Tambo Int"), and "…toward O…" is not
+   worth the space it saves. */
+.mm-then {
+  position: static;
+  max-width: 100%;
+  padding: 0.35rem 0.7rem;
+  border-radius: var(--mm-radius-pill);
+  background: var(--mm-surface-solid);
+  color: var(--mm-text-muted);
+  font-size: var(--mm-font-body);
+  font-weight: 600;
+  line-height: 1.25;
+  box-shadow: var(--mm-shadow);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
-/* Trip progress: bottom-left, deliberately away from the thumb buttons. */
-.mm-remaining {
+/* Icon rail: circular, out of thumb's way, above the sheet. */
+.mm-rail {
   position: absolute;
-  left: 0.5rem;
-  bottom: 0.5rem;
+  right: calc(var(--mm-gutter) + var(--mm-safe-right));
+  bottom: calc(var(--mm-gutter) + var(--mm-safe-bottom) + var(--mm-lift, 0px));
   z-index: 3;
-  padding: 0.45rem 0.6rem;
-  border-radius: 0.6rem;
-  background: rgba(12, 18, 26, 0.88);
-  color: #dbe6f3;
-  font-size: 0.85rem;
-  font-weight: 600;
-  line-height: 1.2;
-  backdrop-filter: blur(6px);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
 }
 
-.mm-actions button:focus-visible {
-  outline: 2px solid #4ea1ff;
+.mm-rail button {
+  width: var(--mm-tap);
+  height: var(--mm-tap);
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--mm-radius-pill);
+  background: var(--mm-surface-solid);
+  color: var(--mm-text);
+  cursor: pointer;
+  box-shadow: var(--mm-shadow-float);
+}
+
+.mm-rail button svg {
+  width: 22px;
+  height: 22px;
+}
+
+.mm-rail button[data-active="true"] {
+  color: var(--mm-danger-soft);
+}
+
+/* Current speed, where the driver can glance at it without leaving the map. */
+.mm-speed {
+  position: absolute;
+  left: calc(var(--mm-gutter) + var(--mm-safe-left));
+  bottom: calc(var(--mm-gutter) + var(--mm-safe-bottom) + var(--mm-lift, 0px));
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 3.4rem;
+  padding: 0.4rem 0.5rem;
+  border-radius: var(--mm-radius-lg);
+  background: var(--mm-surface-solid);
+  color: var(--mm-text);
+  box-shadow: var(--mm-shadow);
+  font-variant-numeric: tabular-nums;
+}
+
+.mm-speed strong {
+  font-size: var(--mm-font-lead);
+  font-weight: 700;
+  line-height: 1;
+}
+
+.mm-speed span {
+  font-size: 0.65rem;
+  color: var(--mm-text-dim);
+}
+
+.mm-rail button:focus-visible,
+.mm-sheet__actions button:focus-visible {
+  outline: 2px solid var(--mm-accent);
   outline-offset: 2px;
 }
 
-/* Markers. folium's Icon/DivIcon equivalents, sized for a thumb. */
+/* Markers. folium's Icon/DivIcon equivalents, sized for a thumb.
+
+   Do NOT set `position` here. MapLibre puts `.maplibregl-marker` on this very
+   element — `position: absolute; top: 0; left: 0` — and moves it with a
+   transform. Overriding that with `relative` returns every dot to normal flow,
+   so they pile into columns at their translate offsets instead of sitting on
+   their coordinates. (Learned the hard way on 2026-12-04.) */
 .mm-dot {
   width: 18px;
   height: 18px;
-  border: 2px solid #fff;
+  border: 2px solid var(--mm-marker-ring);
   border-radius: 50%;
-  background: #2f3b49;
+  background: var(--mm-neutral);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
   cursor: pointer;
   transition: transform 120ms ease;
+}
+
+/* Fingers and cursors both aim badly: the dot looks 18 px but accepts 34. This
+   works because the dot is already absolutely positioned (see above), so it is
+   the containing block; the extra area is transparent, so nothing looks
+   different, and it belongs to the dot, so a neighbour drawn on top keeps its
+   own clicks. */
+.mm-dot::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+  border-radius: 50%;
 }
 
 /* Origin: hollow ring, so it never reads as one of the fuel stops. */
 .mm-dot--start {
   width: 22px;
   height: 22px;
-  background: #ffffff;
-  border: 3px solid #1f7a37;
+  background: var(--mm-marker-ring);
+  border: 3px solid var(--mm-origin);
 }
 
 .mm-dot--end {
   width: 22px;
   height: 22px;
-  background: #c62828;
+  background: var(--mm-danger);
 }
 
 /* Fuel stops: green. Was red, which made them indistinguishable from the
    destination and from every live incident. */
 .mm-dot--stop {
-  background: #34a853;
+  background: var(--mm-stop);
 }
 
 .mm-dot--stop.is-selected {
   width: 26px;
   height: 26px;
-  background: #ff7800;
-  border-color: #fff;
-  box-shadow: 0 0 0 4px rgba(255, 120, 0, 0.35);
+  background: var(--mm-highlight);
+  border-color: var(--mm-marker-ring);
+  box-shadow: 0 0 0 4px var(--mm-highlight-ring);
 }
 
 /* Colour is data-driven: closures dark red, crashes orange, protests purple,
    hazards amber, roadworks slate, congestion blue. Python decides, the island
    paints. Falling back to red keeps an unknown category visible. */
 .mm-dot--incident {
-  background: var(--mm-dot-color, #c62828);
+  background: var(--mm-dot-color, var(--mm-danger));
 }
 
 /* Placed approximately rather than at the exact spot: dashed ring, muted. */
@@ -159,33 +299,33 @@
 .mm-dot--alt {
   width: 16px;
   height: 16px;
-  background: #3388ff;
+  background: var(--mm-alt);
 }
 
 .mm-dot--alt.is-hovered {
   width: 22px;
   height: 22px;
-  background: #ff7800;
+  background: var(--mm-highlight);
 }
 
 .mm-dot--limit {
-  background: #ff9800;
+  background: var(--mm-warn);
 }
 
 .mm-dot--nearest {
   width: 14px;
   height: 14px;
-  background: #ffb74d;
+  background: var(--mm-warn-soft);
 }
 
 /* The driver's own position: unmistakable, and not a stop. */
 .mm-dot--me {
   width: 20px;
   height: 20px;
-  background: #4ea1ff;
-  border: 3px solid #fff;
+  background: var(--mm-accent);
+  border: 3px solid var(--mm-marker-ring);
   box-shadow:
-    0 0 0 6px rgba(78, 161, 255, 0.25),
+    0 0 0 6px var(--mm-me-glow),
     0 2px 8px rgba(0, 0, 0, 0.6);
 }
 
@@ -196,19 +336,431 @@
 @keyframes mm-pulse {
   0% {
     box-shadow:
-      0 0 0 0 rgba(78, 161, 255, 0.6),
+      0 0 0 0 var(--mm-me-pulse),
       0 2px 8px rgba(0, 0, 0, 0.6);
   }
   70% {
     box-shadow:
-      0 0 0 14px rgba(78, 161, 255, 0),
+      0 0 0 14px transparent,
       0 2px 8px rgba(0, 0, 0, 0.6);
   }
   100% {
     box-shadow:
-      0 0 0 0 rgba(78, 161, 255, 0),
+      0 0 0 0 transparent,
       0 2px 8px rgba(0, 0, 0, 0.6);
   }
+}
+
+/* Bottom sheet (ADR 0013, phase 2). JS owns the height so a drag can interpolate;
+   the snap fractions themselves come from map_math.snapHeights, where they are
+   unit-tested. It sits above the markers' z-index because it is the foreground. */
+.mm-sheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-top: 1px solid var(--mm-border);
+  border-radius: var(--mm-radius-lg) var(--mm-radius-lg) 0 0;
+  background: var(--mm-surface);
+  color: var(--mm-text-body);
+  box-shadow: var(--mm-shadow);
+  backdrop-filter: var(--mm-blur);
+  transition: height 180ms ease;
+}
+
+/* No easing while a finger is on it, or the sheet lags the drag. */
+.mm-sheet[data-dragging="true"] {
+  transition: none;
+}
+
+/* The plan pane's resting size: as tall as its content, up to a bit more than
+   half the map. A fixed fraction left a hole under a short form, and the form is
+   meant to look like the only thing on screen. */
+.mm-sheet[data-snap="auto"] {
+  height: auto;
+  max-height: 58%;
+  transition: none;
+}
+
+.mm-sheet[data-snap="auto"] .mm-plan {
+  /* The form scrolls inside the cap; the sheet itself does not grow past it. */
+  overflow-y: auto;
+  padding-bottom: calc(1rem + var(--mm-safe-bottom));
+}
+
+/* Opening the vehicle settings is a deliberate request for the numbers, so the
+   sheet grows to show them instead of scrolling a form the driver is filling in. */
+.mm-sheet[data-snap="auto"]:has(.mm-plan__more[open]) {
+  max-height: 84%;
+}
+
+.mm-sheet__grip {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 0.35rem 0 0.2rem;
+  cursor: grab;
+  /* The drag must not become a map pan. */
+  touch-action: none;
+}
+
+.mm-sheet__grip span {
+  width: 44px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--mm-border-strong);
+}
+
+/* The sheet's head never scrolls: the ETA, the trip line and the action pills
+   are what the driver came back to look at, so dragging the sheet open must not
+   push them out of reach. Only the status rows below scroll. */
+.mm-sheet__head {
+  flex: 0 0 auto;
+  padding: 0 var(--mm-gutter);
+}
+
+.mm-sheet__stats {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+/* The ETA leads, in green: it is the answer to the only question a driver asks
+   of this panel. */
+.mm-sheet__eta {
+  color: var(--mm-go);
+  font-size: 1.9rem;
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.mm-sheet__sub {
+  color: var(--mm-text-dim);
+  font-size: var(--mm-font-strong);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.mm-sheet__title {
+  margin: 0.3rem 0 0;
+  color: var(--mm-text-muted);
+  font-size: var(--mm-font-body);
+  font-weight: 600;
+}
+
+/* The action row: pills, one primary, one destructive. A thumb aims at a shape,
+   and the destructive one is never adjacent to a scroll region. */
+.mm-sheet__actions {
+  display: flex;
+  gap: 0.45rem;
+  margin: 0.55rem 0 0.4rem;
+}
+
+.mm-sheet__actions button {
+  flex: 1 1 0;
+  min-height: 44px;
+  padding: 0 0.9rem;
+  border: 1px solid var(--mm-border-strong);
+  border-radius: var(--mm-radius-pill);
+  background: transparent;
+  color: var(--mm-text);
+  font-size: var(--mm-font-strong);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mm-sheet__actions button[data-role="start"] {
+  border-color: transparent;
+  background: var(--mm-accent);
+  color: var(--mm-on-accent);
+}
+
+/* While navigating the same button ends the drive, so it turns red and loses
+   its primary weight. */
+.mm-sheet__actions button[data-role="start"][data-active="true"] {
+  background: var(--mm-danger);
+  color: var(--mm-hud-text);
+}
+
+/* One pane at a time. The `hidden` attribute alone is not enough: these panes
+   are laid out with `display: flex`, and a specificity-matched display rule
+   beats the attribute's `display: none`, which left the trip's rows painted
+   under the plan form. */
+.mm-sheet[data-mode="plan"] .mm-sheet__head,
+.mm-sheet[data-mode="plan"] .mm-sheet__rows {
+  display: none;
+}
+
+.mm-sheet[data-mode="trip"] .mm-plan {
+  display: none;
+}
+
+.mm-sheet__rows {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 0 var(--mm-gutter) calc(var(--mm-gutter) + var(--mm-safe-bottom));
+  /* Scrolling past the end must not scroll the page behind it. */
+  overscroll-behavior: contain;
+}
+
+/* ---- The plan pane -------------------------------------------------------
+   The page has no form any more (ADR 0013 phase 3): what used to sit above the
+   map is here, inside the sheet that already had the room. Two one-line fields
+   and one primary button, because that is the whole job; everything about the
+   vehicle hides behind a disclosure so a first-time user is not asked about
+   their tank before they have seen a map. */
+.mm-plan {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 0.5rem;
+  overflow-y: auto;
+  padding: 0 var(--mm-gutter) calc(var(--mm-gutter) + var(--mm-safe-bottom));
+  overscroll-behavior: contain;
+}
+
+.mm-plan__fields {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.mm-plan__field {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 44px;
+  padding: 0 0.75rem;
+  border: 1px solid var(--mm-border);
+  border-radius: var(--mm-radius);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.mm-plan__field > span {
+  flex: 0 0 auto;
+  min-width: 4.2rem;
+  color: var(--mm-text-dim);
+  font-size: var(--mm-font-small);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.mm-plan__field input,
+.mm-plan__field select {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0.55rem 0;
+  border: 0;
+  background: transparent;
+  color: var(--mm-text);
+  /* 16px is the floor: iOS zooms the page for anything smaller. */
+  font-size: 16px;
+  font-family: inherit;
+}
+
+.mm-plan__field input:focus,
+.mm-plan__field select:focus {
+  outline: none;
+}
+
+.mm-plan__field:focus-within {
+  border-color: var(--mm-accent);
+}
+
+.mm-plan__field select option {
+  background: var(--mm-surface-solid);
+  color: var(--mm-text);
+}
+
+.mm-plan__go {
+  min-height: 48px;
+  border: 0;
+  border-radius: var(--mm-radius-pill);
+  background: var(--mm-accent);
+  color: var(--mm-on-accent);
+  font-size: 1.02rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mm-plan__go[data-busy="true"] {
+  background: var(--mm-neutral);
+  color: var(--mm-text-dim);
+  cursor: progress;
+}
+
+.mm-plan__go[data-busy="true"]::after {
+  content: "…";
+}
+
+.mm-plan__error {
+  margin: 0;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--mm-alert-border);
+  border-radius: var(--mm-radius);
+  background: var(--mm-alert-bg);
+  color: var(--mm-alert-text);
+  font-size: var(--mm-font-small);
+  line-height: 1.35;
+}
+
+/* The vehicle settings were a bare text disclosure under a big blue pill, which
+   read as an afterthought. It is a second button now — same height, same pill
+   radius, same weight — in fuel green. It is still a <details>/<summary>, so it
+   is one tap and needs no JavaScript to open. */
+.mm-plan__more > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-height: 48px;
+  padding: 0 1rem;
+  border-radius: var(--mm-radius-pill);
+  background: var(--mm-fuel);
+  color: var(--mm-on-fuel);
+  font-size: 1rem;
+  font-weight: 700;
+  cursor: pointer;
+  list-style: none;
+}
+
+.mm-plan__more > summary::-webkit-details-marker {
+  display: none;
+}
+
+.mm-plan__icon {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+}
+
+/* The state, not an action: a chevron that points where the panel will go. */
+.mm-plan__more > summary::after {
+  content: "▾";
+  margin-left: auto;
+  font-size: 0.9rem;
+  transition: transform 150ms ease;
+}
+
+.mm-plan__more[open] > summary::after {
+  transform: rotate(180deg);
+}
+
+.mm-plan__more[open] > summary {
+  margin-bottom: 0.6rem;
+}
+
+.mm-plan__grid {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+/* Economy and its unit switch share a line: the button belongs to the number,
+   not to the row of settings. */
+.mm-plan__row {
+  display: flex;
+  align-items: stretch;
+  gap: 0.5rem;
+}
+
+.mm-plan__row .mm-plan__field {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.mm-plan__unit {
+  flex: 0 0 auto;
+  min-width: 5.2rem;
+  padding: 0 0.7rem;
+  border: 1px solid var(--mm-border);
+  border-radius: var(--mm-radius);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--mm-link);
+  font-size: 0.82rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.mm-plan__unit:active {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.mm-plan__toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 40px;
+  color: var(--mm-text-body);
+  font-size: var(--mm-font-body);
+}
+
+.mm-plan__toggle input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--mm-accent);
+}
+
+/* The consequence of the two numbers above them, where they are set. */
+.mm-plan__range {
+  margin: 0.15rem 0 0;
+  color: var(--mm-text-dim);
+  font-size: var(--mm-font-small);
+}
+
+/* Edit is the way back to the form, so it is the quietest of the pills: the
+   trip's own actions keep the weight. */
+.mm-sheet__actions button[data-role="edit"] {
+  flex: 0 0 auto;
+  padding: 0 0.8rem;
+  border-style: dashed;
+  color: var(--mm-text-dim);
+  font-weight: 600;
+}
+
+.mm-sheet__row {
+  margin: 0.25rem 0;
+  color: var(--mm-text-body);
+  font-size: var(--mm-font-body);
+  line-height: 1.35;
+}
+
+/* The things a driver can do with the trip used to live here, as a row of links
+   inside the sheet. They are gone: the island navigates the trip itself, so
+   there is no external directions link to offer (ADR 0015). The pills above are
+   in-app actions — Start, Recalculate, End — not hand-offs. */
+
+.mm-sheet__row--note {
+  color: var(--mm-text-muted);
+}
+
+.mm-sheet__row--heading {
+  color: var(--mm-text);
+  font-weight: 600;
+}
+
+.mm-sheet__row--info {
+  color: var(--mm-link);
+}
+
+.mm-sheet__row--warn {
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--mm-alert-border);
+  border-radius: var(--mm-radius);
+  background: var(--mm-alert-bg);
+  color: var(--mm-alert-text);
+}
+
+.mm-sheet__row--warn strong {
+  color: var(--mm-alert-text);
 }
 
 /* Popups. The island is mounted in a shadow root, so Streamlit's dark-theme
@@ -217,27 +769,27 @@
 .maplibregl-popup-content {
   max-width: 320px;
   padding: 0.7rem 0.8rem;
-  border-radius: 0.5rem;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: #10161f;
-  color: #e8eef7;
+  border-radius: var(--mm-radius);
+  border: 1px solid var(--mm-border);
+  background: var(--mm-surface-solid);
+  color: var(--mm-text-body);
   font-size: 0.85rem;
   line-height: 1.4;
-  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.55);
+  box-shadow: var(--mm-shadow-float);
 }
 
 .maplibregl-popup-content strong {
-  color: #ffffff;
+  color: var(--mm-marker-ring);
 }
 
 .maplibregl-popup-content a {
-  color: #7fb2ff;
+  color: var(--mm-link);
 }
 
 .maplibregl-popup-content hr {
   margin: 0.45rem 0;
   border: none;
-  border-top: 1px solid rgba(255, 255, 255, 0.18);
+  border-top: 1px solid var(--mm-border-strong);
 }
 
 .maplibregl-popup-content ul {
@@ -248,33 +800,33 @@
 .maplibregl-popup-close-button {
   width: 24px;
   height: 24px;
-  border-radius: 0.35rem;
-  color: #c8d3e0;
+  border-radius: var(--mm-radius-xs);
+  color: var(--mm-text-dim);
   font-size: 1rem;
 }
 
 .maplibregl-popup-close-button:hover {
   background: rgba(255, 255, 255, 0.12);
-  color: #ffffff;
+  color: var(--mm-marker-ring);
 }
 
 /* The arrow has to match the dark panel on every anchor side. */
 .maplibregl-popup-anchor-bottom .maplibregl-popup-tip,
 .maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip,
 .maplibregl-popup-anchor-bottom-right .maplibregl-popup-tip {
-  border-top-color: #10161f;
+  border-top-color: var(--mm-surface-solid);
 }
 
 .maplibregl-popup-anchor-top .maplibregl-popup-tip,
 .maplibregl-popup-anchor-top-left .maplibregl-popup-tip,
 .maplibregl-popup-anchor-top-right .maplibregl-popup-tip {
-  border-bottom-color: #10161f;
+  border-bottom-color: var(--mm-surface-solid);
 }
 
 .maplibregl-popup-anchor-left .maplibregl-popup-tip {
-  border-right-color: #10161f;
+  border-right-color: var(--mm-surface-solid);
 }
 
 .maplibregl-popup-anchor-right .maplibregl-popup-tip {
-  border-left-color: #10161f;
+  border-left-color: var(--mm-surface-solid);
 }

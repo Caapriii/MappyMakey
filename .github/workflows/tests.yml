@@ -29,6 +29,60 @@ jobs:
       - name: Run the suite (no network access required)
         run: pytest -q
 
+  island:
+    # The island's pure maths (off-route detection, remaining distance) is tested
+    # with node's built-in runner: no dependencies, no browser.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run the island's maths tests
+        run: node --test 'ui/tests/*.test.mjs'
+
+  vendor:
+    # Phase 0's other half (plan.md): the island's libraries are committed,
+    # pinned and checksummed. `--check` verifies the tree offline against
+    # static/vendor/MANIFEST.json, so a hand-edited or stale vendor file fails
+    # here rather than in a browser on a phone.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Verify the vendored island dependencies
+        run: python tools/vendor_ui.py --check
+
+  security:
+    # Secret scanning and dependency audit. The app holds three metered API
+    # keys, so a committed key is both a breach and a bill.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # gitleaks needs history to scan it.
+          fetch-depth: 0
+
+      - name: Scan for committed secrets
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Audit the dependency tree
+        run: |
+          python -m pip install --upgrade pip pip-audit
+          # Fails on a known vulnerability in anything we ship. Dev-only tools
+          # (pytest, playwright) are excluded: they never reach a user's browser.
+          pip-audit -r requirements.txt --strict
+
   diagram:
     # The architecture diagram is hand-written XML; fail loudly if it breaks.
     runs-on: ubuntu-latest
