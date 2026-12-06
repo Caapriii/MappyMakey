@@ -71,17 +71,14 @@ Two supporting defects made it survive:
   card ("Traffic · Rosettenville Road (M11) … Delay: +6 min"). Each incident marker
   carried all eight properties (`index`, `lat`, `lon`, `html`, `label`, `color`,
   `solid`, `magnitude`) and `queryRenderedFeatures` found the hit layer at its point.
-- **The harness cannot hit-test its own canvas, and that is now written down.** Measured
-  while building these checks: the harness's canvas is **430×300 inside an 892 px map**
-  — MapLibre sized it before the harness gave the element height — so nothing inside it
-  is hit-testable, `elementFromPoint` at the dot's own centre returns `.mm-map`, and a
-  coordinate click there becomes a 1 px map drag (`mapclicks` stays 0 while
-  `docclicks` increments). The checks therefore dispatch the click **on the canvas
-  element** and assert the geometry separately with `queryRenderedFeatures`. That
-  dispatch reaches MapLibre's layer delegate in the harness, but **not** through
-  Streamlit's shadow tree in the app — which is why the app check above used a real
-  mouse. The underlying harness sizing bug is real and unfixed; it does not affect the
-  app, where the canvas fills the map and marker taps have always worked.
+- **The harness could not hit-test its own canvas — that is fixed.** Measured
+  while building these checks: the canvas was 430×300 inside an 892 px map, so
+  nothing inside it was hit-testable and a coordinate click became a 1 px drag.
+  The cause was a CSS specificity tie between `.mm-map__canvas` and the
+  `.maplibregl-map` class MapLibre stamps onto the very same element; ADR 0027 has
+  the whole story. The checks below aim by projecting real coordinates and then
+  click with the mouse, exactly as this ADR wanted, and the canvas size is asserted
+  first so a regression fails as a number instead of as a mystery.
 - The regression is now testable in one direction only: if the hit layer were removed,
   "has a tap target" fails immediately.
 

@@ -387,6 +387,16 @@ export default function (component) {
       // and nothing else tells us: without this the map keeps the height it
       // computed while the form was open, leaving the bottom of the screen empty.
       instance.resizeObserver.observe(document.body);
+      // The *panel* can change height with no redraw at all — a web font landing,
+      // a row wrapping at a different width, the keyboard narrowing the column —
+      // and the rail's lift, the camera padding and the map's credit all follow
+      // its measured height. Measured in the nav harness: a 203 px panel with a
+      // 161 px lift, so the credit sat 32 px under it. measureSheet is idempotent
+      // (it returns early when the height has not changed), so this cannot loop.
+      if (ui.sheet) {
+        instance.sheetObserver = new ResizeObserver(() => measureSheet(instance, ui));
+        instance.sheetObserver.observe(ui.sheet);
+      }
     }
     window.addEventListener("resize", refit);
     // Opening or closing Streamlit's plan form changes the space above the map

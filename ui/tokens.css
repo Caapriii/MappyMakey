@@ -27,9 +27,11 @@
   --mm-accent: #4ea1ff;
   --mm-stop: #34a853;
   /* Fuel is its own meaning, not "a stop": the sheet's fuel button is green the
-     way a fuel brand is, and the marker green is not quite the same job. */
+   way a fuel brand is, and the marker green is not quite the same job. The ink on
+   it is dark, like the primary pill's on blue: white on this green measured 3.35:1
+   against a 4.5:1 requirement, and dark ink measures ~5.3:1. */
   --mm-fuel: #2f9e44;
-  --mm-on-fuel: #f2fff5;
+  --mm-on-fuel: #08170e;
   --mm-danger: #c62828;
   --mm-danger-soft: #ff6b6b;
   --mm-warn: #ff9800;

@@ -82,6 +82,10 @@ function drawSheet(instance, ui, payload) {
   if (instance.planPending && sheet) {
     instance.planPending = false;
     instance.sheetMode = "trip";
+    // The busy flag described the request, and the request is over. Left set, it
+    // described a pane that was no longer asking anything (measured: still
+    // data-busy="true" long after the trip arrived).
+    if (ui.sheet) delete ui.sheet.dataset.busy;
   }
   if (!sheet) instance.sheetMode = "plan";
   else if (instance.sheetMode !== "plan") instance.sheetMode = "trip";

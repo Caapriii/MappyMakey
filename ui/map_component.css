@@ -22,7 +22,21 @@
   border-radius: 0;
 }
 
-.mm-map__canvas {
+/* The element MapLibre is *given* (`container:`), which is also the element it
+   stamps `.maplibregl-map` onto. That class sets `position: relative`, so a
+   `.mm-map__canvas` rule of equal specificity is decided by document order — and
+   when the vendored stylesheet came last, `inset: 0` silently became offsets on a
+   relatively-positioned empty box. Measured in the nav harness: a 430x0 container
+   inside an 892 px map, so MapLibre fell back to its 400x300 default and the map
+   was 300 px of untappable canvas that a click turned into a 1 px drag. Nobody
+   noticed because the app happened to load the stylesheets in the other order.
+   Out-specifying `.maplibregl-map` is what makes this independent of the order.
+
+   The `font` side of the same conflict is handled on `.maplibregl-popup-content`
+   below rather than here: MapLibre sets `font: 12px/20px Helvetica Neue…` on this
+   element and its popups inherit it, but its attribution control inherits too, and
+   the island has no business re-sizing that. */
+.mm-map > .mm-map__canvas {
   position: absolute;
   inset: 0;
 }
@@ -297,7 +311,9 @@
 }
 
 .mm-suggest__send {
-  min-height: 36px;
+  /* 44, not 36: it is the last thing a thumb reaches for in this panel, and the
+     box the text sits over is already a comfortable width. */
+  min-height: 44px;
   padding: 0 1.1rem;
   border: 0;
   border-radius: var(--mm-radius-pill);
@@ -680,7 +696,12 @@
 .mm-plan__field select {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 0.55rem 0;
+  /* The field is 46 px tall and the control was 39 of them, so the top and the
+     bottom of every field were dead pixels: tapping there aimed at the label and
+     did nothing. Stretch the control over the whole field instead — a text input
+     centres its own text vertically, so it still reads the same. */
+  align-self: stretch;
+  padding: 0;
   border: 0;
   background: transparent;
   color: var(--mm-text);
@@ -821,7 +842,9 @@
   display: flex;
   align-items: center;
   gap: 0.6rem;
-  min-height: 40px;
+  /* A thumb does not aim at a 20 px box, and the label is the target, so the
+     label is what has to be 44 px tall. */
+  min-height: 44px;
   color: var(--mm-text-body);
   font-size: var(--mm-font-body);
 }
@@ -886,6 +909,23 @@
   color: var(--mm-alert-text);
 }
 
+/* MapLibre parks its attribution in the bottom-right corner, which is exactly
+   where the sheet is: measured at 430x879, the credit sat at y 858-882 with the
+   panel from y 642, so "© Protomaps © OpenStreetMap" and the ⓘ that expands it
+   were under the panel — on screen, unreadable, and untappable. Lifted by the
+   same measured amount as the rail (the island sets --mm-lift).
+
+   The margin is the rail's own width plus three gutters: at one gutter less the
+   pill's right edge landed 6 px inside the rail's buttons, so the ⓘ and the
+   recentre button touched corners. Two elements cannot both own a corner. */
+.mm-map .maplibregl-ctrl-bottom-right {
+  bottom: var(--mm-lift, 0px);
+}
+
+.mm-map .maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib {
+  margin-right: calc(var(--mm-tap) + 3 * var(--mm-gutter));
+}
+
 /* Popups. The island is mounted in a shadow root, so Streamlit's dark-theme
    text colour was inheriting into MapLibre's white popup panel: light text on
    a light background. Paint both explicitly instead of inheriting anything. */
@@ -896,6 +936,9 @@
   border: 1px solid var(--mm-border);
   background: var(--mm-surface-solid);
   color: var(--mm-text-body);
+  /* The container MapLibre paints into sets `font: 12px/20px Helvetica Neue…`,
+     and a popup inherits it. Ask for the island's own stack instead. */
+  font-family: var(--st-font, system-ui, sans-serif);
   font-size: 0.85rem;
   line-height: 1.4;
   box-shadow: var(--mm-shadow-float);

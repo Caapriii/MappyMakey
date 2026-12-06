@@ -216,9 +216,10 @@ prompts, arrival, the off-route countdown and the recalculate trigger:
 
 ```bash
 python tools/nav_harness.py --serve          # then poke window.__fix() by hand
-python tools/nav_check.py                    # 71 checks, no GPS needed
+python tools/nav_check.py                    # 81 checks, no GPS needed
 python tools/nav_check.py --cdp http://127.0.0.1:9222   # drive the visible window instead
 python tools/pwa_check.py                    # 22 checks: Chrome's own installability verdict
+python tools/ui_audit.py                     # the running app: tap sizes, contrast, geometry
 ```
 
 `--cdp` attaches to the window started by `tools/dev_browser.sh` rather than launching
@@ -267,18 +268,22 @@ Decisions are recorded as ADRs, including the ones that *failed* verification.
 | [0023](docs/adr/0023-installable-now.md) | Installable without a service worker: manifest, icons and head tags injected by the island, gated on Chrome's own `Page.getInstallabilityErrors` |
 | [0024](docs/adr/0024-the-proxy-a-worker-needs.md) | *(proposed, not built)* The proxy that would let a service worker own `/` — the install prompt and an offline fallback page, and why that is not worth a hop yet |
 | [0025](docs/adr/0025-the-basemap-is-ours.md) | The basemap comes from our own origin: Streamlit serves PMTiles with Range, so a local extract cut a 12 s cold load to 5 s — and the CDN's 1.2 s per-range floor is why |
+| [0026](docs/adr/0026-a-closure-you-could-not-tap.md) | A closure's road stretch is tappable: a transparent hit layer over the line opens the dot's own card (the dot was the only listener, and on touch it is a 22 px target) |
+| [0027](docs/adr/0027-the-map-that-was-300-pixels-tall.md) | The map was 300 px tall in the harness because `.maplibregl-map` tied on specificity with `.mm-map__canvas` and won on document order: out-specify it, and watch the panel's height instead of sampling it |
 
 ---
 
 ## Testing
 
-**404 Python tests + 50 JavaScript tests, no network access, ~8 seconds.** On top of those, two
-browser suites that need a real Chromium: 71 follow-loop checks (`tools/nav_check.py`) and 22
-installability checks (`tools/pwa_check.py`).
+**404 Python tests + 52 JavaScript tests, no network access, ~8 seconds.** On top of those, two
+browser suites that need a real Chromium: 81 follow-loop checks (`tools/nav_check.py`) and 22
+installability checks (`tools/pwa_check.py`). `tools/ui_audit.py` is the third: it drives the
+*running* app and measures what the screen is made of — hit sizes, WCAG contrast, clipped text,
+and whether the floating chrome has given way to the panel (see `docs/ui-review.md`).
 
 ```bash
 pytest -q                                    # 404 passed
-tools/node.sh --test 'ui/tests/*.test.mjs'   # 50 passed (fetches node once into var/)
+tools/node.sh --test 'ui/tests/*.test.mjs'   # 52 passed (fetches node once into var/)
 ```
 
 `tools/node.sh` exists because `node` is not guaranteed to be on `PATH`: it downloads the
@@ -428,8 +433,9 @@ tools/             live-API spikes, the dev PMTiles server (serve_tiles.py) and 
                    (nav_check.py), the visible dev browser (dev_browser.sh), vendoring
                    (vendor_ui.py), node (node.sh), the suggestion inbox reader
                    (suggestions.py), icon rendering (make_icons.py), the installability
-                   check (pwa_check.py), and the plan's phase timer (plan_timing.py)
-tests/             404 tests + 50 JS (node)
+                   check (pwa_check.py), the UI audit (ui_audit.py), and the plan's
+                   phase timer (plan_timing.py)
+tests/             404 tests + 52 JS (node)
 docs/adr/          decision records, including failed verifications
 docs/payload.md    the Python↔island contract: fields, triggers, invariants
 docs/tiles.md      how to extract and serve your own basemap

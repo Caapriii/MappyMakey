@@ -122,14 +122,9 @@ def drive_incident_taps(page, check):
     It used to have no listener at all: the only tappable part was the dot at one
     end, so on a phone the bubble did nothing (ADR 0026). These are the checks that
     would have caught it — they aim by projecting real coordinates through the
-    island's own map, not at guessed pixels.
-
-    The click is dispatched **on the canvas element** rather than hit-tested through
-    the page: the harness's canvas is sized 430x300 inside an 892 px map (MapLibre
-    measured it before the harness gave it height), so nothing inside it is
-    hit-testable and a raw click there becomes a 1 px map drag. Dispatching on the
-    canvas is what a thumb on the stretch delivers; the hit geometry is asserted
-    separately below, so the two halves of the bug are both covered.
+    island's own map, not at guessed pixels, and they click with the mouse rather
+    than dispatching an event, so the browser's own hit-testing is part of what is
+    under test.
     """
 
     def at(lat, lon=LON):
@@ -147,15 +142,63 @@ def drive_incident_taps(page, check):
         )
 
     def tap(point):
-        page.evaluate(
-            "(args) => { const canvas = window.__q(args.sel);"
-            " canvas.dispatchEvent(new MouseEvent(args.kind, { bubbles: true,"
-            " clientX: args.x, clientY: args.y })); }",
-            {"sel": ".maplibregl-canvas", "kind": "click",
-             "x": point[0], "y": point[1]},
-        )
+        page.mouse.click(point[0], point[1])
         page.wait_for_timeout(300)
         return page.evaluate("window.__popup()")
+
+    # The canvas *is* the map's hit-test surface. MapLibre stamps `.maplibregl-map`
+    # on the element it is handed, and that rule's `position: relative` used to beat
+    # our `position: absolute` on equal specificity, collapsing the container to
+    # 430x0 and leaving a 300 px canvas inside an 892 px frame: every tap inside it
+    # became a 1 px drag. Asserting the size is asserting that taps can land at all.
+    size = page.evaluate(
+        """() => {
+          const root = window.__q('.mm-map');
+          const holder = window.__q('.mm-map__canvas');
+          return [
+            root.clientWidth, root.clientHeight,
+            holder.clientWidth, holder.clientHeight,
+          ];
+        }"""
+    )
+    check("the canvas fills the map it is drawn in", size[2:], size[:2])
+
+    # The map's own credit — "© OpenStreetMap · Protomaps" and the ⓘ that expands
+    # it — is docked bottom-right, which is where the panel is. It used to be
+    # painted under the sheet: on screen, unreadable, untappable. Measured, not
+    # eyeballed, because the overlap is the thing that has to not happen.
+    credit = page.evaluate(
+        """() => {
+          const box = (selector) => {
+            const element = window.__q(selector);
+            if (!element) return null;
+            const rect = element.getBoundingClientRect();
+            return [Math.round(rect.top), Math.round(rect.bottom),
+                    Math.round(rect.left), Math.round(rect.right)];
+          };
+          const sheet = box('[data-role="sheet"]');
+          return {
+            credit: box('.maplibregl-ctrl-attrib'),
+            // A hidden panel would measure 0,0,0,0 and "under the panel" would be
+            // vacuously false; the map's own bottom edge is the real limit then.
+            sheet: sheet && sheet[1] > sheet[0] ? sheet : null,
+            map: box('.mm-map'),
+            rail: box('.mm-rail'),
+          };
+        }"""
+    )
+    floor = credit["sheet"][0] if credit["sheet"] else credit["map"][1]
+    check(
+        "the map's credit is not under the panel",
+        credit["credit"] and credit["credit"][1] <= floor,
+        True,
+    )
+    check(
+        "and it keeps clear of the rail",
+        credit["credit"] and credit["rail"]
+        and credit["credit"][3] <= credit["rail"][2],
+        True,
+    )
 
     # The stretch carries a tap target at all: the layer exists and the projected
     # point is inside it. This is the half that was missing before.
@@ -196,8 +239,40 @@ def drive_incident_taps(page, check):
     check("the dot still opens the same card", "Closed for repairs" in still, True)
 
     # A tap on the road elsewhere dismisses it (closeOnClick is off, so this is the
-    # island's own responsibility).
-    check("a tap on the road elsewhere closes it", tap(at(lat_of(60))), "")
+    # island's own responsibility). Somewhere on bare map: clear of the card, above
+    # the sheet, and off the rail and the suggestions button.
+    def bare_points():
+        return page.evaluate(
+            """() => {
+              const root = window.__q('.mm-map');
+              const map = root.getBoundingClientRect();
+              const sheet = window.__q('[data-role="sheet"]');
+              const sheetTop = sheet
+                ? sheet.getBoundingClientRect().top
+                : map.bottom;
+              const card = window.__q('.maplibregl-popup');
+              const cardBox = card ? card.getBoundingClientRect() : null;
+              const points = [];
+              for (const fx of [0.5, 0.15, 0.85]) {
+                for (const fy of [0.3, 0.5]) {
+                  const x = Math.round(map.left + map.width * fx);
+                  const y = Math.round(map.top + map.height * fy);
+                  if (y > sheetTop - 24) continue;
+                  if (cardBox && x >= cardBox.left - 8 && x <= cardBox.right + 8
+                      && y >= cardBox.top - 8 && y <= cardBox.bottom + 8) continue;
+                  points.push([x, y]);
+                }
+              }
+              return points;
+            }"""
+        )
+
+    closed = "not clicked"
+    for point in bare_points():
+        closed = tap(point)
+        if not closed:
+            break
+    check("a tap on the road elsewhere closes it", closed, "")
 
 
 def drive(page, check):
@@ -290,6 +365,15 @@ def drive(page, check):
     page.wait_for_timeout(200)
     nav = page.evaluate("window.__nav()")
     check("the distance counts down in kilometres", nav["distance"], "1.1 km")
+    # The panel is a readout, not a receipt: 21 of 67 km are behind, so what is
+    # left is 46 km and 37 min of the plan's 54. A frozen copy of the plan's
+    # numbers would still say "54 min".
+    check("and the panel counts down with it", nav["eta"], "37 min")
+    check(
+        "down to the kilometres left",
+        nav["etaSub"].startswith("46 km · arrive "),
+        True,
+    )
     spoken_before = page.evaluate("window.__spoken.length")
 
     page.evaluate(f"window.__fix({lat_of(99) + STEP * 0.25}, {LON}, 25)")
