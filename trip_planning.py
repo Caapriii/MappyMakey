@@ -249,6 +249,44 @@ class PlanRejected(Exception):
 PLAN_PENDING_FUEL = "fuel"
 
 
+def plan_route(
+    *,
+    start,
+    destination,
+    tank_size,
+    economy_km_per_l,
+    show_incidents,
+    avoid_blocked,
+):
+    """The planning half, with no Streamlit in it: returns ``(route, error)``.
+
+    ``plan_trip`` is this plus the page's bookkeeping — writing the route into
+    session state, bumping the revision, clearing the open stop. Splitting them is
+    what lets an HTTP caller (``tools/api_spike.py``) or an APK get the same plan
+    without a session at all (ADR 0033), and it is the only thing the spike had to
+    change to call the real planner.
+    """
+    if not (start and destination):
+        return None, "Please enter both a start and a destination."
+    try:
+        planned = _planned_route(
+            start,
+            destination,
+            tank_size,
+            economy_km_per_l,
+            show_incidents,
+            avoid_blocked,
+            stop_after_route=True,
+        )
+    except PlanRejected as error:
+        return None, str(error)
+    except routing.RoutePointUnreachable as error:
+        return None, unreachable_point_message(error, [start, destination])
+    except Exception as error:
+        return None, f"Something went wrong: {routing.redact_secrets(str(error))}"
+    return planned, None
+
+
 def plan_trip(
     *,
     start,
@@ -265,24 +303,16 @@ def plan_trip(
     show in the sheet when nothing could be planned. A failure leaves any previous
     route untouched, so a driver mid-trip keeps the plan they were following.
     """
-    if not (start and destination):
-        return "Please enter both a start and a destination."
-    try:
-        planned = _planned_route(
-            start,
-            destination,
-            tank_size,
-            economy_km_per_l,
-            show_incidents,
-            avoid_blocked,
-            stop_after_route=True,
-        )
-    except PlanRejected as error:
-        return str(error)
-    except routing.RoutePointUnreachable as error:
-        return unreachable_point_message(error, [start, destination])
-    except Exception as error:
-        return f"Something went wrong: {routing.redact_secrets(str(error))}"
+    planned, error = plan_route(
+        start=start,
+        destination=destination,
+        tank_size=tank_size,
+        economy_km_per_l=economy_km_per_l,
+        show_incidents=show_incidents,
+        avoid_blocked=avoid_blocked,
+    )
+    if error:
+        return error
     st.session_state["route"] = planned
     bump_route_revision()
     clear_stop_selection()

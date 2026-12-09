@@ -356,6 +356,13 @@ def page_html():
 <script type="module">
   import mount from "./bundle.mjs";
   const host = document.getElementById("host");
+  // Where the payload comes from. By default it is the one baked into this page; with
+  // `?api=http://host:port` it is fetched instead, so the *real* assembly can be
+  // tested over HTTP without a Streamlit rerun (ADR 0033).
+  const api = new URLSearchParams(location.search).get("api");
+  const data = api
+    ? await (await fetch(api.replace(/\\/$/, "") + "/payload")).json()
+    : {json.dumps(payload)};
   // A shadow root, because that is how Streamlit mounts a component. The styles
   // belong inside it, and a click that crosses the boundary arrives at `document`
   // retargeted to `host` — a harness in the light DOM passes tests the app fails,
@@ -370,7 +377,7 @@ def page_html():
   parsed.innerHTML = document.getElementById("island").innerHTML;
   shadow.append(...parsed.childNodes);
   mount({{
-    data: {json.dumps(payload)},
+    data,
     parentElement: shadow,
     setTriggerValue: (name, value) => window.__triggers.push({{ name, value }}),
   }});

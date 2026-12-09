@@ -276,6 +276,7 @@ Decisions are recorded as ADRs, including the ones that *failed* verification.
 | [0030](docs/adr/0030-pause-cards-screen-and-corner.md) | A drive pauses before it can be cancelled (Cancel only exists while paused, and pause releases the GPS watch); cards clamp to the map instead of running off it; the page is as wide as the screen; the map credit is a corner dot that expands |
 | [0031](docs/adr/0031-the-camera-had-no-test.md) | The camera had no test, and the panel's padding easement could cancel the follow glide |
 | [0032](docs/adr/0032-bubbles-become-icons.md) | Markers are glyphs on coloured bubbles — X for a closure, stacked vehicles for traffic, hazard triangle for a crash, pump, pin, chequered flag — with the ink derived from the fill |
+| [0033](docs/adr/0033-the-apk-path-and-the-stub.md) | The APK path: the HTTP stub proves the seam (`coords 301, incidents 2` rendered from a socket), `plan_route`/`page_model` split the session state out, traffic refreshes by 5-minute poll, and background nav gets its own time-boxed spike before any commitment |
 
 Decision records also have a [thematic index](docs/adr/README.md).
 

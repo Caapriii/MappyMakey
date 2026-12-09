@@ -16,14 +16,10 @@ from pathlib import Path
 import streamlit as st
 
 import plan_inputs
-import sheet_model
 import suggestions
-from incident_view import incident_color, incident_icon, incident_popup_html
-from incident_text import TIER_EXACT
-from map_payload import build_payload
 from map_view import render_map
+from page_model import build_map_payload
 from shell import inject_shell_css, install_session_defaults
-from station_view import station_popup_html
 from stop_view import render_stop_panel, resolve_selection
 from trip_planning import finish_plan, handle_recalc, plan_trip
 
@@ -35,60 +31,9 @@ MAP_HEIGHT = 900
 MAP_HEIGHT_WITH_STOP = 620
 
 
-def build_map_payload(
-    route,
-    selection,
-    inputs,
-    frame_px,
-    plan_error=None,
-):
-    """Assemble the island's payload from the route, the open stop and the inputs.
-
-    Turning incidents off hides them from the payload rather than dropping them
-    from the route, so the toggle needs no replan to come back.
-    """
-    if not inputs.show_incidents and route:
-        # folium only drew incidents when the toggle was on; keep that contract.
-        route = {**route, "incidents": []}
-    stop = selection.stop
-    centre = stop["name"] if stop else "the planned stop"
-    return build_payload(
-        route,
-        stop_html=lambda station: station_popup_html(
-            station,
-            f"Route km {station['km']:.1f}",
-        ),
-        alternative_html=lambda station: station_popup_html(
-            station,
-            f"{station['distance_km']:.1f} km from {centre}",
-        ),
-        incident_html=incident_popup_html,
-        color_of=incident_color,
-        icon_of=incident_icon,
-        exact_tier=TIER_EXACT,
-        failure_html=lambda station: station_popup_html(
-            station,
-            f"{station['distance_km']:.1f} km from the fuel-range limit",
-        ),
-        failure_label=lambda failure: (
-            f"Usable fuel range ends near km {failure['range_limit_km']:.0f}"
-        ),
-        alternatives=selection.alternatives if stop is not None else (),
-        selected_stop_id=st.session_state.get("selected_route_stop_id"),
-        hovered_alternative_id=selection.hovered_id,
-        alternatives_radius_km=(
-            inputs.alternatives_radius if stop is not None else None
-        ),
-        radius_center=stop,
-        sheet=sheet_model.trip_sheet(route),
-        plan=plan_inputs.plan_payload(inputs, error=plan_error),
-        # The answer to the last suggestion, if there is one: the island shows it
-        # and then forgets it, because `seq` is what it matches on.
-        suggestion=st.session_state.get(suggestions.RESULT_KEY),
-        frame_px=frame_px,
-    )
-
-
+# The payload assembly lives in `page_model` now, free of Streamlit, so the same
+# bytes can be served over HTTP by tools/api_spike.py (ADR 0033). This page passes
+# the two values it used to read from session state inside that function.
 def _handle_stop_click(map_result, selected_stop_id):
     """A tapped marker toggles that stop; the map reruns onto the new view."""
     clicked_stop_id = getattr(map_result, "stop_click", None)
@@ -247,6 +192,9 @@ map_result = render_map(
         inputs,
         map_height,
         plan_error=st.session_state.get(plan_inputs.ERROR_KEY),
+        # The two things the assembly used to read from session state itself.
+        selected_stop_id=selected_stop_id,
+        suggestion=st.session_state.get(suggestions.RESULT_KEY),
     ),
     key="trip-map",
     height=map_height,

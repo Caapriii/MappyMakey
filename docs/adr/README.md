@@ -43,6 +43,7 @@ unchecked against reality.
 | [0030](0030-pause-cards-screen-and-corner.md) | Pause before cancel, cards that clamp to the map, the whole screen for the map, a credit dot in the corner |
 | [0031](0031-the-camera-had-no-test.md) | The camera had no test: the padding ease could cancel a follow glide |
 | [0032](0032-bubbles-become-icons.md) | Markers are glyphs on coloured bubbles; ink derived from the fill |
+| [0033](0033-the-apk-path-and-the-stub.md) | The APK path: the HTTP stub proves the seam; session state split out of planning |
 
 ## Navigation correctness
 
