@@ -549,6 +549,28 @@ export function incidentLineCollection(incidents) {
 }
 
 /**
+ * Which ink a filled marker needs: black or white.
+ *
+ * Marker colours come from Python, and a glyph drawn in white on the amber hazard
+ * fill measures about 2:1 — unreadable — while the same glyph on the closure red is
+ * fine. 0.179 is the relative-luminance crossover where 4.5:1 against white meets
+ * 4.5:1 against black, so one threshold serves every future colour (ADR 0032).
+ */
+export function inkOn(color) {
+  const hex = String(color || "").trim().replace(/^#/, "");
+  if (!/^[0-9a-fA-F]{6}$/.test(hex)) return "#ffffff";
+  const channel = (pair) => {
+    const unit = parseInt(pair, 16) / 255;
+    return unit <= 0.03928 ? unit / 12.92 : ((unit + 0.055) / 1.055) ** 2.4;
+  };
+  const luminance =
+    0.2126 * channel(hex.slice(0, 2)) +
+    0.7152 * channel(hex.slice(2, 4)) +
+    0.0722 * channel(hex.slice(4, 6));
+  return luminance > 0.179 ? "#0b1320" : "#ffffff";
+}
+
+/**
  * Group points that share a thumb's reach on screen.
  *
  * Two incidents on one junction project to the same pixel, and markers paint in

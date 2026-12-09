@@ -31,9 +31,49 @@ const INCIDENT_HIT_WIDTH = 30;
 let protocolReady = false;
 // Marker -> popup, so a marker removed by a replan takes its card with it.
 const POPUPS = new WeakMap();
-// Marker -> the card it was built with, so a stacked card can be taken back down
-// when the zoom separates its incidents again.
+// Stored per popup so a stacked card can be taken back down when the zoom
+// separates its incidents again.
 const CARD_HTML = new WeakMap();
+
+// The glyphs a marker can carry. Inline SVG for the same reason the rail's icons
+// are: no icon font, no second request, and `currentColor` lets the ink follow the
+// fill the data chose (ADR 0032). Every path is drawn for a 24x24 box and stroked,
+// except the flag's chequer, which is filled.
+const MARKER_GLYPHS = {
+  // A closure: the road is shut.
+  closure: '<path d="M6 6l12 12"/><path d="M18 6L6 18"/>',
+  // Traffic: a queue — two vehicles, offset, so it reads as "more than one".
+  traffic:
+    '<rect x="3" y="4.5" width="11" height="7" rx="2.6"/>' +
+    '<rect x="10" y="12.5" width="11" height="7" rx="2.6"/>',
+  // A crash: the hazard triangle every driver already knows.
+  accident:
+    '<path d="M12 4.2 20.6 19H3.4z"/><path d="M12 9.4v4.2"/>' +
+    '<path d="M12 16.6h.01"/>',
+  // Anything else the feeds report: a warning ring.
+  hazard:
+    '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.4v5.4"/>' +
+    '<path d="M12 16.2h.01"/>',
+  incident:
+    '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.4v5.4"/>' +
+    '<path d="M12 16.2h.01"/>',
+  protest: '<path d="M3.5 11v2l10.5 4.8V6.2z"/><path d="M17.5 9.4a3.4 3.4 0 0 1 0 5.2"/>',
+  roadworks: '<path d="M9.4 19.4h5.2L12 7z"/><path d="M6.6 19.4h10.8"/>',
+  // A fuel stop: a pump, with the hose off its side.
+  fuel: '<path d="M6 20V7a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v13"/>' +
+    '<path d="M5 20h10"/><path d="M14 9h2.6l2 2v6.4"/>',
+  // The start: a pin.
+  pin: '<path d="M12 20.6s6-6 6-10.6a6 6 0 1 0-12 0c0 4.6 6 10.6 6 10.6z"/>' +
+    '<circle cx="12" cy="9.8" r="2.3"/>',
+  // The finish: a chequered flag, filled in alternate squares.
+  flag:
+    '<path d="M6.6 21V3.4"/><rect x="6.6" y="3.4" width="12" height="10"/>' +
+    '<path d="M6.6 3.4h6v5h-6z" fill="currentColor" stroke="none"/>' +
+    '<path d="M12.6 8.4h6v5h-6z" fill="currentColor" stroke="none"/>',
+};
+
+// Markers whose glyph follows from what they *are*, rather than from the data.
+const KIND_ICON = { stop: "fuel", start: "pin", end: "flag" };
 // At most one card open at a time: tapping or hovering a second dot replaces
 // the first rather than stacking cards on top of each other.
 let activeCard = null;
@@ -168,11 +208,29 @@ function installLayers(map) {
   });
 }
 
-function markerElement(kind, extra, color) {
+function markerElement(kind, extra, color, icon) {
   const element = document.createElement("div");
   element.className = `mm-dot mm-dot--${kind}${extra ? ` ${extra}` : ""}`;
-  // Data-driven colour: incident severity arrives from Python.
-  if (color) element.style.setProperty("--mm-dot-color", color);
+  // Data-driven colour: incident severity arrives from Python. The ink is derived
+  // from that colour, because white on the amber hazard fill is unreadable.
+  if (color) {
+    element.style.setProperty("--mm-dot-color", color);
+    element.style.setProperty("--mm-icon-ink", inkOn(color));
+  }
+  // A glyph by kind (a stop is a pump, the finish is a flag) or by token from the
+  // payload (an incident says which). No glyph means the plain dot stays.
+  const token = icon || KIND_ICON[kind] || "";
+  const glyph = token && MARKER_GLYPHS[token];
+  if (glyph) {
+    element.dataset.icon = token;
+    const wrap = document.createElement("div");
+    wrap.className = "mm-dot__glyph";
+    wrap.innerHTML =
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"' +
+      ' stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"' +
+      ` aria-hidden="true">${glyph}</svg>`;
+    element.append(wrap);
+  }
   return element;
 }
 
@@ -222,8 +280,8 @@ function meElement() {
 }
 
 function addPoint(map, position, kind, options) {
-  const { html, extra, onTap, color, clickPopup = true } = options || {};
-  const element = markerElement(kind, extra, color);
+  const { html, extra, onTap, color, icon, clickPopup = true } = options || {};
+  const element = markerElement(kind, extra, color, icon);
   const marker = new maplibregl.Marker({ element, anchor: "center" })
     .setLngLat([position.lon, position.lat])
     .addTo(map);
@@ -495,6 +553,7 @@ function drawMarkers(map, instance, payload, onStopTap) {
         addPoint(map, incident, "incident", {
           html: incident.html,
           color: incident.color,
+          icon: incident.icon,
           extra: incident.solid ? "" : "is-approx",
         }),
       );

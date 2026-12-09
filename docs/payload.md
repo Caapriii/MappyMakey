@@ -17,7 +17,7 @@ field does not need a bump: the client tolerates keys it does not know.
 | `line` | GeoJSON `Feature<LineString>` \| `null` | The route, `[lng, lat]` order. |
 | `start`, `end` | `{lat, lon, label}` \| `null` | Trip endpoints. |
 | `stops` | `[{id, name, lat, lon, km, selected, html}]` | Planned fuel stops. |
-| `incidents` | `[{lat, lon, color, solid, magnitude, line, html}]` | `solid` false means approximate; `line` is the surveyed road stretch (`[[lng,lat],…]`) or `null`; `magnitude` 0–4 widens it. |
+| `incidents` | `[{lat, lon, color, icon, solid, magnitude, line, html}]` | `solid` false means approximate; `icon` is a glyph **token** (`closure`, `traffic`, `accident`, `protest`, `hazard`, `roadworks`, `incident`) that the island draws, never markup; `line` is the surveyed road stretch (`[[lng,lat],…]`) or `null`; `magnitude` 0–4 widens it. |
 | `alternatives` | `[{id, name, lat, lon, hovered, html}]` | Nearby stations, only while a stop is open. |
 | `steps` | `[{start, end, name, instruction, maneuver}]` | Manoeuvres; `start`/`end` are route point indices. `instruction` and `name` describe the manoeuvre **at `start`**, not the stretch it covers — so a client announcing the turn ahead while inside span `i` reads `steps[i + 1]` and measures to `steps[i].end` (ADR 0015). |
 | `totals` | `{distance_km, duration_h}` | For the follow view's arithmetic. |

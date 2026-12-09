@@ -28,6 +28,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 import map_view  # noqa: E402
 import plan_inputs  # noqa: E402
 import sheet_model  # noqa: E402
+from incident_view import incident_icon  # noqa: E402
 from map_payload import build_payload  # noqa: E402
 
 OUT = pathlib.Path("var/nav-harness")
@@ -315,6 +316,9 @@ def page_html():
             f"<br>{incident.get('content', '')}"
         ),
         exact_tier="exact",
+        # The glyph token too: the harness should exercise the real icons, not a
+        # fallback, because a marker with no glyph is the regression ADR 0032 fixed.
+        icon_of=incident_icon,
         # The sheet carries the trip's own form now (ADR 0013 phase 3), so the
         # harness has to send one or the island has nothing to edit with.
         plan=plan_inputs.plan_payload(

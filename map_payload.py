@@ -169,7 +169,7 @@ def alternative_features(alternatives, html_of, hovered_id=None):
     return features
 
 
-def incident_features(incidents, color_of, html_of, exact_tier):
+def incident_features(incidents, color_of, html_of, exact_tier, icon_of=None):
     """Marker payloads for live incidents, plus the road stretch when known.
 
     A vendor incident carries the surveyed ``LineString`` of the road it affects,
@@ -186,6 +186,9 @@ def incident_features(incidents, color_of, html_of, exact_tier):
                 "lat": float(incident["lat"]),
                 "lon": float(incident["lon"]),
                 "color": color_of(incident),
+                # The glyph, as a token: the island draws it (ADR 0032). Empty when
+                # no mapping was supplied, and the island falls back by kind.
+                "icon": icon_of(incident) if icon_of else "",
                 "solid": incident.get("tier") == exact_tier,
                 # 0 (unknown) to 4 (long queues): the client widens the line.
                 "magnitude": float(incident.get("magnitude") or 0.0),
@@ -270,6 +273,7 @@ def build_payload(
     alternative_html=None,
     incident_html=None,
     color_of=None,
+    icon_of=None,
     exact_tier=None,
     failure_html=None,
     failure_label=None,
@@ -332,6 +336,7 @@ def build_payload(
             color_of or (lambda incident: "#607d8b"),
             incident_html,
             exact_tier,
+            icon_of,
         ),
         "alternatives": alternative_features(
             alternatives, alternative_html, hovered_alternative_id

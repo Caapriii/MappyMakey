@@ -224,6 +224,32 @@ def drive_incident_taps(page, check):
         1,
     )
 
+    # The bubble carries a glyph, not just a colour: a closure is an X, a queue is
+    # stacked vehicles, a crash is the hazard triangle (ADR 0032).
+    glyphs = page.evaluate(
+        "(args) => window.__qAll(args.sel).map((dot) => dot.dataset.icon || '')",
+        {"sel": ".mm-dot--incident"},
+    )
+    check("incidents carry a glyph as well as a colour", glyphs, ["closure", "closure"])
+    route_icons = page.evaluate(
+        """() => {
+          const icon = (selector) => {
+            const element = window.__q(selector);
+            return element ? element.dataset.icon || "" : "";
+          };
+          return [
+            icon(".mm-dot--start"),
+            icon(".mm-dot--stop"),
+            icon(".mm-dot--end"),
+          ];
+        }"""
+    )
+    check(
+        "the route's own markers are a pin, a pump and a flag",
+        route_icons,
+        ["pin", "fuel", "flag"],
+    )
+
     opened = tap(at(lat_of(175)))  # on the stretch, well clear of the dot
     check(
         "tapping it opens the closure's card",

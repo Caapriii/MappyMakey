@@ -41,6 +41,8 @@ unchecked against reality.
 | [0028](0028-six-things-the-screen-was-getting-wrong.md) | Arrow for the driver, piles with counts, reduced motion, where-you-are, an honest rail, landscape |
 | [0029](0029-which-channel-announces-the-turn.md) | Which channel announces the turn: the live region is gated on the app's own voice |
 | [0030](0030-pause-cards-screen-and-corner.md) | Pause before cancel, cards that clamp to the map, the whole screen for the map, a credit dot in the corner |
+| [0031](0031-the-camera-had-no-test.md) | The camera had no test: the padding ease could cancel a follow glide |
+| [0032](0032-bubbles-become-icons.md) | Markers are glyphs on coloured bubbles; ink derived from the fill |
 
 ## Navigation correctness
 

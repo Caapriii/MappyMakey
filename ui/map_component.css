@@ -426,24 +426,41 @@
   border-radius: 50%;
 }
 
-/* Origin: hollow ring, so it never reads as one of the fuel stops. */
+/* Origin: a solid green bubble with a white pin — the hollow ring read as a
+   bullseye next to the incident dots, and a pin is what the driver is looking for. */
 .mm-dot--start {
-  width: 22px;
-  height: 22px;
-  background: var(--mm-marker-ring);
-  border: 3px solid var(--mm-origin);
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--mm-origin);
+  border: 2px solid var(--mm-marker-ring);
+  color: var(--mm-marker-ring);
 }
 
 .mm-dot--end {
-  width: 22px;
-  height: 22px;
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   background: var(--mm-danger);
+  color: var(--mm-marker-ring);
 }
 
-/* Fuel stops: green. Was red, which made them indistinguishable from the
-   destination and from every live incident. */
+/* Fuel stops: green, with a pump. Was red, which made them indistinguishable from
+   the destination and from every live incident. */
 .mm-dot--stop {
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   background: var(--mm-stop);
+  /* A glyph on the fuel green measured 3.35:1 in white; the same dark ink the
+     "Fuel & options" button uses is what the fill can carry. */
+  color: var(--mm-on-fuel);
 }
 
 .mm-dot--stop.is-selected {
@@ -461,14 +478,35 @@
    Incidents are also the one marker a driver reaches for mid-plan ("what is that
    closure?"), and a point-only incident has no stretch to tap: the dot is the
    whole target. 22 px with a 48 px ring, not the 18/34 every other dot uses. */
+/* Incidents are the markers a driver reads at a glance, so they carry a glyph: the
+   shape says what happened, the colour says how bad (ADR 0032). 24 px with a 48 px
+   ring — the dot is still the whole target for a point-only incident. */
 .mm-dot--incident {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   background: var(--mm-dot-color, var(--mm-danger));
+  /* Ink derived from the fill by map_math.inkOn: white on the amber hazard is 2:1. */
+  color: var(--mm-icon-ink, #ffffff);
 }
 
 .mm-dot--incident::after {
-  inset: -13px;
+  inset: -12px;
+}
+
+/* One glyph box, sized to fit the smallest bubble that carries it. */
+.mm-dot__glyph {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+
+.mm-dot__glyph svg {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
 /* Placed approximately rather than at the exact spot: dashed ring, muted. */

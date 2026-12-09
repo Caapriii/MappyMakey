@@ -186,6 +186,37 @@ def test_incident_features_marks_approximate_incidents_dashed():
     assert all(feature["color"] == "#c62828" for feature in features)
 
 
+def test_incident_features_carry_a_glyph_token_per_category():
+    """The shape says what happened, the colour says how bad (ADR 0032)."""
+    from incident_view import incident_icon
+
+    incidents = [
+        {"category": "closure", "lat": -26.2, "lon": 28.0},
+        {"category": "accident", "lat": -26.3, "lon": 28.1},
+        {"category": "traffic", "lat": -26.4, "lon": 28.2},
+        {"category": "something_new", "lat": -26.5, "lon": 28.3},
+    ]
+    features = incident_features(
+        incidents,
+        lambda incident: "#607d8b",
+        None,
+        TIER_EXACT,
+        incident_icon,
+    )
+    assert [feature["icon"] for feature in features] == [
+        "closure",
+        "accident",
+        "traffic",
+        "incident",  # a category the map has never seen still gets a marker
+    ]
+    # No mapping supplied: the field is present and empty, so the island falls back
+    # by marker kind rather than the payload lying about a glyph.
+    plain = incident_features(
+        incidents[:1], lambda incident: "#607d8b", None, TIER_EXACT
+    )
+    assert plain[0]["icon"] == ""
+
+
 def test_incident_features_skip_incidents_without_coordinates():
     features = incident_features(
         [{"category": "accident", "lat": None, "lon": None}],

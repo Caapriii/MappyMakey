@@ -18,7 +18,7 @@ import streamlit as st
 import plan_inputs
 import sheet_model
 import suggestions
-from incident_view import incident_color, incident_popup_html
+from incident_view import incident_color, incident_icon, incident_popup_html
 from incident_text import TIER_EXACT
 from map_payload import build_payload
 from map_view import render_map
@@ -64,6 +64,7 @@ def build_map_payload(
         ),
         incident_html=incident_popup_html,
         color_of=incident_color,
+        icon_of=incident_icon,
         exact_tier=TIER_EXACT,
         failure_html=lambda station: station_popup_html(
             station,

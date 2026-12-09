@@ -217,7 +217,7 @@ prompts, arrival, the off-route countdown and the recalculate trigger:
 
 ```bash
 python tools/nav_harness.py --serve          # then poke window.__fix() by hand
-python tools/nav_check.py                    # 97 checks, no GPS needed
+python tools/nav_check.py                    # 105 checks, no GPS needed
 python tools/nav_check.py --cdp http://127.0.0.1:9222   # drive the visible window instead
 python tools/pwa_check.py                    # 22 checks: Chrome's own installability verdict
 python tools/ui_audit.py                     # the running app: tap sizes, contrast, geometry
@@ -274,6 +274,8 @@ Decisions are recorded as ADRs, including the ones that *failed* verification.
 | [0028](docs/adr/0028-six-things-the-screen-was-getting-wrong.md) | The driver's dot is an arrow (it was the same blue circle as congestion), a pile of incidents is one card with a count, motion respects `prefers-reduced-motion`, the first screen shows where you are, the rail offers only what it can do, and landscape gets the whole width |
 | [0029](docs/adr/0029-which-channel-announces-the-turn.md) | Which channel announces the turn: `aria-live` on the card and pill only while the app's own voice is muted, so the two never speak at once (closes WCAG 4.1.3) |
 | [0030](docs/adr/0030-pause-cards-screen-and-corner.md) | A drive pauses before it can be cancelled (Cancel only exists while paused, and pause releases the GPS watch); cards clamp to the map instead of running off it; the page is as wide as the screen; the map credit is a corner dot that expands |
+| [0031](docs/adr/0031-the-camera-had-no-test.md) | The camera had no test, and the panel's padding easement could cancel the follow glide |
+| [0032](docs/adr/0032-bubbles-become-icons.md) | Markers are glyphs on coloured bubbles — X for a closure, stacked vehicles for traffic, hazard triangle for a crash, pump, pin, chequered flag — with the ink derived from the fill |
 
 Decision records also have a [thematic index](docs/adr/README.md).
 
@@ -281,14 +283,14 @@ Decision records also have a [thematic index](docs/adr/README.md).
 
 ## Testing
 
-**404 Python tests + 57 JavaScript tests, no network access, ~8 seconds.** On top of those, two
-browser suites that need a real Chromium: 97 follow-loop checks (`tools/nav_check.py`) and 22
+**405 Python tests + 58 JavaScript tests, no network access, ~8 seconds.** On top of those, two
+browser suites that need a real Chromium: 105 follow-loop checks (`tools/nav_check.py`) and 22
 installability checks (`tools/pwa_check.py`). `tools/ui_audit.py` is the third: it drives the
 *running* app and measures what the screen is made of — hit sizes, WCAG contrast, clipped text,
 and whether the floating chrome has given way to the panel (see `docs/ui-review.md`).
 
 ```bash
-pytest -q                                    # 404 passed
+pytest -q                                    # 405 passed
 tools/node.sh --test 'ui/tests/*.test.mjs'   # 52 passed (fetches node once into var/)
 ```
 
@@ -441,7 +443,7 @@ tools/             live-API spikes, the dev PMTiles server (serve_tiles.py) and 
                    (suggestions.py), icon rendering (make_icons.py), the installability
                    check (pwa_check.py), the UI audit (ui_audit.py), and the plan's
                    phase timer (plan_timing.py)
-tests/             404 tests + 57 JS (node)
+tests/             405 tests + 58 JS (node)
 docs/adr/          decision records, including failed verifications
 docs/payload.md    the Python↔island contract: fields, triggers, invariants
 docs/tiles.md      how to extract and serve your own basemap

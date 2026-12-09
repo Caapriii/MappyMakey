@@ -20,9 +20,30 @@ INCIDENT_COLORS = {
 
 FALLBACK_COLOR = "#607d8b"
 
+# And one glyph per category, the same way: the shape says *what* happened, the
+# colour says how bad. Tokens, not SVG — the island owns every drawing it makes (the
+# rail, the turn glyphs, the driver's arrow), a token is what a different client can
+# honour, and it keeps markup out of the data layer (ADR 0032).
+INCIDENT_ICONS = {
+    "closure": "closure",
+    "fatal_crash": "accident",
+    "crash": "accident",
+    "accident": "accident",
+    "protest": "protest",
+    "hazard": "hazard",
+    "roadworks": "roadworks",
+    "traffic": "traffic",
+}
+
+FALLBACK_ICON = "incident"
+
 
 def incident_color(incident):
     return INCIDENT_COLORS.get(incident.get("category"), FALLBACK_COLOR)
+
+
+def incident_icon(incident):
+    return INCIDENT_ICONS.get(incident.get("category"), FALLBACK_ICON)
 
 
 def incident_summary(incident):

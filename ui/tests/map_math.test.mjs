@@ -23,6 +23,7 @@ import {
   economyToKmPerL,
   haversineKm,
   incidentLineCollection,
+  inkOn,
   nearestIndex,
   nextPointAhead,
   nextTurn,
@@ -599,6 +600,20 @@ test("the arrival clock is the time of day the drive ends", () => {
   assert.equal(arrivalClock(1.5, new Date(2026, 3, 12, 23, 30)), "01:00");
   // A negative estimate cannot move the arrival into the past.
   assert.equal(arrivalClock(-2, start), "10:15");
+});
+
+test("marker ink flips to dark on a light fill", () => {
+  // The closure red takes white. The amber hazard fill cannot — white on it measures
+  // about 2:1 — and neither can the fuel green, which is why the ink is derived from
+  // the fill rather than assumed (ADR 0032).
+  assert.equal(inkOn("#b71c1c"), "#ffffff");
+  assert.equal(inkOn("#1565c0"), "#ffffff");
+  assert.equal(inkOn("#f9a825"), "#0b1320");
+  assert.equal(inkOn("#34a853"), "#0b1320");
+  // Nonsense falls back to white rather than throwing while a marker is being built.
+  assert.equal(inkOn(""), "#ffffff");
+  assert.equal(inkOn("not-a-colour"), "#ffffff");
+  assert.equal(inkOn("#FFF"), "#ffffff");
 });
 
 test("incidents on one pixel become one pile, and far ones do not", () => {
