@@ -4,30 +4,33 @@ Three rules here, all load-bearing:
 
 * the domain call is resolved at call time (``routing.geocode(...)`` rather than
   a bound ``geocode``), so ``patch("routing.geocode")`` still intercepts it;
-* every cache key carries ``routing.provider_fingerprint()``, because
-  ``st.cache_data`` hashes arguments only — without it a route fetched from the
-  fallback during an outage would be served for the rest of the TTL after the
-  primary recovered, and switching ``ROUTING_PROVIDER`` would appear to do
-  nothing;
+* every cache key carries ``routing.provider_fingerprint()``, because a cache keys
+  on arguments only — without it a route fetched from the fallback during an outage
+  would be served for the rest of the TTL after the primary recovered, and switching
+  ``ROUTING_PROVIDER`` would appear to do nothing;
 * TTLs are short unless the data is effectively static, because a driver
   replanning mid-trip must not be served yesterday's answer.
+
+The cache is ``core.cache.ttl_cache``, not ``st.cache_data``: same semantics
+(process-wide, argument-keyed, per-entry TTL, bounded), but it belongs to the
+backend rather than to Streamlit, which is what lets an HTTP server or an APK use
+this module unchanged (ADR 0033).
 
 The public names take no fingerprint: they read it and pass it, so callers (and
 tests) never have to know about it.
 """
 
-import streamlit as st
-
 import incidents
 import routing
 import station_details
 import stations
+from core.cache import ttl_cache
 
 DAY_SECONDS = 24 * 3600
 INCIDENT_TTL_S = 2 * 60
 
 
-@st.cache_data(ttl=7 * DAY_SECONDS, max_entries=512, show_spinner=False)
+@ttl_cache(seconds=7 * DAY_SECONDS, maxsize=512)
 def _geocode(place, providers):
     return routing.geocode(place)
 
@@ -37,7 +40,7 @@ def cached_geocode(place):
     return _geocode(place, routing.provider_fingerprint())
 
 
-@st.cache_data(ttl=DAY_SECONDS, max_entries=256, show_spinner=False)
+@ttl_cache(seconds=DAY_SECONDS, maxsize=256)
 def _route(start, end, waypoints, avoid, providers):
     return routing.get_route(
         start,
@@ -58,7 +61,7 @@ def cached_route(start, end, waypoints=(), avoid=None):
     )
 
 
-@st.cache_data(ttl=DAY_SECONDS, max_entries=64, show_spinner=False)
+@ttl_cache(seconds=DAY_SECONDS, maxsize=64)
 def _cached_chunk(chunk, buffer_m, providers):
     """One corridor chunk, keyed on its own geometry.
 
@@ -80,7 +83,7 @@ def corridor_chunk_search(buffer_m=5000):
     return search
 
 
-@st.cache_data(ttl=DAY_SECONDS, max_entries=16, show_spinner=False)
+@ttl_cache(seconds=DAY_SECONDS, maxsize=16)
 def _cached_stations(points, providers):
     """Corridor station list per route, so tank/economy tweaks cost nothing.
 
@@ -107,7 +110,7 @@ def corridor_stations(points):
     return stations, incomplete
 
 
-@st.cache_data(ttl=DAY_SECONDS, max_entries=1024, show_spinner=False)
+@ttl_cache(seconds=DAY_SECONDS, maxsize=1024)
 def _station_details(station, providers):
     return station_details.get_fuel_station_details([station])[0]
 
@@ -117,7 +120,7 @@ def cached_station_details(station):
     return _station_details(station, routing.provider_fingerprint())
 
 
-@st.cache_data(ttl=INCIDENT_TTL_S, max_entries=4, show_spinner=False)
+@ttl_cache(seconds=INCIDENT_TTL_S, maxsize=4)
 def cached_incidents():
     """Incidents change by the minute, so this cache is deliberately short.
 
@@ -127,7 +130,7 @@ def cached_incidents():
     return incidents.fetch_incidents()
 
 
-@st.cache_data(ttl=INCIDENT_TTL_S, max_entries=16, show_spinner=False)
+@ttl_cache(seconds=INCIDENT_TTL_S, maxsize=16)
 def _vendor_incidents(sample, source):
     return incidents.extra_traffic_incidents(list(sample))
 

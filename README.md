@@ -284,14 +284,14 @@ Decision records also have a [thematic index](docs/adr/README.md).
 
 ## Testing
 
-**405 Python tests + 58 JavaScript tests, no network access, ~8 seconds.** On top of those, two
+**414 Python tests + 58 JavaScript tests, no network access, ~8 seconds.** On top of those, two
 browser suites that need a real Chromium: 105 follow-loop checks (`tools/nav_check.py`) and 22
 installability checks (`tools/pwa_check.py`). `tools/ui_audit.py` is the third: it drives the
 *running* app and measures what the screen is made of — hit sizes, WCAG contrast, clipped text,
 and whether the floating chrome has given way to the panel (see `docs/ui-review.md`).
 
 ```bash
-pytest -q                                    # 405 passed
+pytest -q                                    # 414 passed
 tools/node.sh --test 'ui/tests/*.test.mjs'   # 52 passed (fetches node once into var/)
 ```
 
@@ -444,7 +444,7 @@ tools/             live-API spikes, the dev PMTiles server (serve_tiles.py) and 
                    (suggestions.py), icon rendering (make_icons.py), the installability
                    check (pwa_check.py), the UI audit (ui_audit.py), and the plan's
                    phase timer (plan_timing.py)
-tests/             405 tests + 58 JS (node)
+tests/             414 tests + 58 JS (node)
 docs/adr/          decision records, including failed verifications
 docs/payload.md    the Python↔island contract: fields, triggers, invariants
 docs/tiles.md      how to extract and serve your own basemap

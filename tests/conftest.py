@@ -25,3 +25,16 @@ def _clear_streamlit_cache():
     except ImportError:
         return
     cache_data.clear()
+
+
+@pytest.fixture(autouse=True)
+def _clear_backend_cache():
+    """And the backend's own caches: `trip_data` no longer uses Streamlit's (ADR 0033).
+
+    Without this a route planned by one test is served to the next one from the TTL
+    cache, which reads as a logic failure rather than a stale fixture.
+    """
+    yield
+    from core.cache import clear_all
+
+    clear_all()

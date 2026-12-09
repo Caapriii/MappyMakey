@@ -79,6 +79,21 @@ already proven above. Revisit if the backend grows to serve many drivers.
    Decide then.
 4. **Android Auto last**, and only on demand.
 
+### Step 2, first commit: the cache (done)
+
+`trip_data.py` no longer touches Streamlit. Its eight caches are `core.cache.ttl_cache`
+— same semantics (process-wide, argument-keyed, per-entry TTL, bounded, LRU, and a
+`.clear()` for the thin-corridor retry), sixty lines instead of a framework, and
+now testable with a hand-moved clock. `clear_all()` exists so the test suite and a
+provider switch can forget everything at once; the suite needed it immediately,
+because a route planned by one test was otherwise served to the next.
+
+That leaves **three** Streamlit-shaped things in the backend: `app.py`'s trigger
+loop, `map_view.py`'s component mounting, and `sheet_model`/`plan_inputs` reading
+`st.session_state` for the two values the payload already takes as arguments (done
+here). None of them is in the planning path.
+
+
 The estimate that stands: **~2.5 weeks** for step 2, **+2–4 weeks** if step 3 goes
 well, **AA separately**. What does not change: no Kotlin rewrite — the 3,476-line
 framework-free island is the asset, and it has now rendered from HTTP with zero
