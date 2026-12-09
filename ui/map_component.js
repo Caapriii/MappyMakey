@@ -12,7 +12,14 @@
 // request (which is why esm.sh made SRI impossible). tools/vendor_ui.py fetches
 // these once, checks them against the hash npm publishes, and Streamlit serves
 // static/ at /app/static.
-const VENDOR_BASE = new URL("/app/static/vendor/", window.location.origin);
+// Where the vendored libraries live. Streamlit serves them at `/app/static/vendor/`;
+// an APK ships them beside the page, so the host declares it in a meta tag rather
+// than the island guessing (ADR 0033). Same files, same hashes, one source.
+const VENDOR_BASE = new URL(
+  (document.querySelector('meta[name="mm-vendor"]') || {}).content
+    || "/app/static/vendor/",
+  window.location.origin,
+);
 const vendored = (name) => import(new URL(name, VENDOR_BASE).href);
 
 // Dynamic rather than static `import`: a static specifier resolves against this

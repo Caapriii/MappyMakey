@@ -44,6 +44,7 @@ unchecked against reality.
 | [0031](0031-the-camera-had-no-test.md) | The camera had no test: the padding ease could cancel a follow glide |
 | [0032](0032-bubbles-become-icons.md) | Markers are glyphs on coloured bubbles; ink derived from the fill |
 | [0033](0033-the-apk-path-and-the-stub.md) | The APK path: the HTTP stub proves the seam; session state split out of planning |
+| [0034](0034-the-app-runs-without-streamlit.md) | The app runs without Streamlit: API + bridge + a real plan/drive check |
 
 ## Navigation correctness
 

@@ -1,0 +1,13 @@
+{
+  "appId": "za.mappymakey.app",
+  "appName": "MappyMakey",
+  "webDir": "var/web",
+  "backgroundColor": "#0e1116",
+  "android": {
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": true
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}

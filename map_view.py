@@ -4,10 +4,23 @@ Registers an ``st.components.v2`` component once, then mounts it with a
 JSON payload built by :mod:`map_payload`. Nothing here knows about folium.
 """
 
-import os
 from pathlib import Path
 
 import streamlit as st
+
+# Where the basemap comes from lives in `basemap` (no Streamlit), because the HTTP
+# API needs the same answer. Re-exported here so existing callers and tests keep
+# importing it from the view module they always did.
+from basemap import (  # noqa: F401
+    DEFAULT_TILES,
+    LOCAL_TILES_DIR,
+    LOCAL_TILES_NAME,
+    LOCAL_TILES_URL,
+    MAX_STATIC_BYTES,
+    TILES_ENV,
+    local_tiles_available,
+    tiles_config,
+)
 
 UI_DIR = Path(__file__).resolve().parent / "ui"
 
@@ -26,50 +39,8 @@ ISLAND_JS = (
     "map_component.js",
 )
 
-# Where the basemap comes from. Precedence, in order:
-#
-# 1. MAPPYMAKEY_TILES_URL, if set — any URL or path.
-# 2. A local extract that Streamlit can serve itself (static/tiles/za.pmtiles,
-#    under the size it will serve). This is the fast path: same origin, Range
-#    requests answered in ~2 ms from disk, no CDN, and it works on a phone through
-#    the tunnel the app already uses (ADR 0025).
-# 3. The public Protomaps mirror, which is somebody else's bucket and takes ~1.2 s
-#    per range request before the first byte arrives.
-TILES_ENV = "MAPPYMAKEY_TILES_URL"
-DEFAULT_TILES = (
-    "https://data.source.coop/protomaps/openstreetmap/v4.pmtiles"
-)
-LOCAL_TILES_DIR = Path(__file__).resolve().parent / "static" / "tiles"
-LOCAL_TILES_NAME = "za.pmtiles"
-LOCAL_TILES_URL = f"/app/static/tiles/{LOCAL_TILES_NAME}"
-# Streamlit will not serve a static file larger than this (MAX_APP_STATIC_FILE_SIZE
-# in streamlit/web/server/starlette/starlette_server_config.py) — it answers 404
-# "File is too large". Choosing a local archive past the cap would be a 404 on
-# every range request, so the size is part of the decision, not an afterthought.
-MAX_STATIC_BYTES = 200 * 1024 * 1024
-
-
-def local_tiles_available(directory=None):
-    """True when a local extract exists and Streamlit would actually serve it."""
-    candidate = Path(directory or LOCAL_TILES_DIR) / LOCAL_TILES_NAME
-    try:
-        return candidate.is_file() and candidate.stat().st_size <= MAX_STATIC_BYTES
-    except OSError:
-        return False
-
-
-def tiles_config(local_dir=None):
-    """The tileset the island should read, normalised to a pmtiles:// URL."""
-    configured = (os.getenv(TILES_ENV) or "").strip()
-    if configured:
-        url, self_hosted = configured, True
-    elif local_tiles_available(local_dir):
-        url, self_hosted = LOCAL_TILES_URL, True
-    else:
-        url, self_hosted = DEFAULT_TILES, False
-    if not url.startswith("pmtiles://"):
-        url = f"pmtiles://{url}"
-    return {"url": url, "self_hosted": self_hosted}
+# Where the basemap comes from is imported at the top of the module (see above):
+# `basemap` has no Streamlit in it, and the HTTP API needs the same answer.
 
 _MAP_HTML = """
     <link rel="stylesheet" href="/app/static/vendor/maplibre-gl.css">

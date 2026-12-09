@@ -158,12 +158,13 @@ def with_live_incidents(route, start, end, show, avoid, waypoints=()):
     return planned
 
 
-def handle_recalc(request, route, show_incidents, avoid_blocked):
-    """Re-plan from the driver's position after they leave the route.
+def recalc_route(request, route, show_incidents, avoid_blocked):
+    """Re-plan from the driver's position, without the page: ``(route, error)``.
 
-    The island only calls this on a discrete off-route event, never per GPS
-    fix, so one deviation costs one routing call however long the drive is.
-    Returns whether a new route was stored.
+    The island only calls this on a discrete off-route event, never per GPS fix, so
+    one deviation costs one routing call however long the drive is. The page wrapper
+    (`handle_recalc`, below) is this plus session state, a spinner and a banner; the
+    HTTP API calls this one directly (ADR 0033).
     """
     try:
         position = (float(request["lat"]), float(request["lon"]))
@@ -181,28 +182,26 @@ def handle_recalc(request, route, show_incidents, avoid_blocked):
         geo.cumulative_km(points),
     )
     try:
-        with st.spinner("Recalculating from your position..."):
-            refreshed = alternatives.recalc_from_position(
-                route,
-                position,
-                current_km,
-                trip_data.cached_route,
-            )
-            remaining_stops = refreshed["stops"]
-            planned = with_live_incidents(
-                refreshed,
-                position,
-                route["end"],
-                show_incidents,
-                avoid_blocked,
-                stop_positions(remaining_stops),
-            )
+        refreshed = alternatives.recalc_from_position(
+            route,
+            position,
+            current_km,
+            trip_data.cached_route,
+        )
+        remaining_stops = refreshed["stops"]
+        planned = with_live_incidents(
+            refreshed,
+            position,
+            route["end"],
+            show_incidents,
+            avoid_blocked,
+            stop_positions(remaining_stops),
+        )
     except (requests.RequestException, ValueError) as error:
-        st.error(
+        return None, (
             "Could not recalculate from your position: "
             f"{routing.redact_secrets(str(error))}"
         )
-        return False
 
     # A live detour replaces the line, not the fuel plan: the stops are the
     # plan, so they go back on whatever geometry the router returned.
@@ -228,6 +227,20 @@ def handle_recalc(request, route, show_incidents, avoid_blocked):
 
     planned["recalced_km"] = round(current_km, 1)
     planned["recalced_offset_km"] = round(offset_km, 1)
+    return planned, None
+
+
+def handle_recalc(request, route, show_incidents, avoid_blocked):
+    """The page's recalculation: run it, store it, report a failure in the banner.
+
+    Returns whether a new route was stored, which is what the island's trigger
+    means.
+    """
+    with st.spinner("Recalculating from your position..."):
+        planned, error = recalc_route(request, route, show_incidents, avoid_blocked)
+    if error:
+        st.error(error)
+        return False
     st.session_state["route"] = planned
     bump_route_revision()
     clear_stop_selection()
