@@ -437,6 +437,54 @@ def drive(page, check):
         True,
     )
     check("current speed comes from the fix", nav["speed"], "90")
+    # The camera has to chase the car, not the route. This assertion was missing,
+    # and its absence is why a follow regression could pass every other check here
+    # (ADR 0031). The glide is 500 ms, so wait it out before reading the centre.
+    page.wait_for_timeout(700)
+
+    def camera():
+        return page.evaluate(
+            """() => {
+              const instance = window.__q(".mm-map").__mmInstance;
+              const center = instance.map.getCenter();
+              return {
+                following: instance.followCamera,
+                lat: center.lat, lon: center.lng, zoom: instance.map.getZoom(),
+              };
+            }"""
+        )
+
+    shot = camera()
+    check(
+        "the camera follows the car",
+        [round(shot["lat"], 4), round(shot["lon"], 4)],
+        [round(lat_of(0), 4), round(LON, 4)],
+    )
+    check("and it knows it is following", shot["following"], True)
+    check("at a driving zoom", shot["zoom"] >= 12.5, True)
+
+    # A deliberate drag means "let me look elsewhere", and recentre is the way back.
+    frame = page.evaluate(
+        "() => { const r = window.__q('.mm-map').getBoundingClientRect();"
+        " return [r.left, r.top, r.width, r.height]; }"
+    )
+    mid_x = frame[0] + frame[2] / 2
+    mid_y = frame[1] + frame[3] * 0.45
+    page.mouse.move(mid_x, mid_y)
+    page.mouse.down()
+    page.mouse.move(mid_x - 130, mid_y, steps=8)
+    page.mouse.up()
+    page.wait_for_timeout(500)
+    check("a deliberate pan stops the chase", camera()["following"], False)
+    page.click('[data-role="recenter"]')
+    page.wait_for_timeout(700)
+    restored = camera()
+    check("and recentre starts it again", restored["following"], True)
+    check(
+        "with the car back at the centre",
+        [round(restored["lat"], 4), round(restored["lon"], 4)],
+        [round(lat_of(0), 4), round(LON, 4)],
+    )
     # The next thing on the road, named with how far it is: an incident at km 33
     # comes before the fuel stop at km 56.
     check("the card names the next thing on the road", nav["nextPoint"], "Closure in 33 km")

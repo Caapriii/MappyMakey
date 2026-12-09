@@ -19,18 +19,32 @@ const LOCATION_LABEL = "Current location";
 
 // The camera keeps the route above the panel: padding is how MapLibre lets you
 // say "this much of the screen is covered".
+//
+// This must never animate over a follow glide. MapLibre's easeTo replaces any
+// animation in flight, and starting a drive shrinks the panel (250 -> 131 px), so
+// the padding change used to fire exactly when the first fix was easing the camera
+// onto the car — cancelling it, and leaving the map stuck on the old route centre
+// until the next fix. With a slow first lock that reads as "the map stopped
+// following". Now the padding jumps, and when the driver is being followed the
+// camera is re-anchored to the car in the same call.
 function applySheetPadding(instance) {
   const map = instance.map;
   if (!map || !instance.sheetHeight) return;
-  map.easeTo({
-    padding: {
-      top: 0,
-      bottom: instance.sheetHeight + 12,
-      left: 0,
-      right: 0,
-    },
-    duration: motionMs(200),
-  });
+  const padding = {
+    top: 0,
+    bottom: instance.sheetHeight + 12,
+    left: 0,
+    right: 0,
+  };
+  if (instance.navigating && instance.followCamera && instance.position) {
+    map.easeTo({
+      padding,
+      center: [instance.position.lon, instance.position.lat],
+      duration: 0,
+    });
+    return;
+  }
+  map.easeTo({ padding, duration: motionMs(200) });
 }
 
 // The pill buttons and the progress readout are map chrome, but the panel is on

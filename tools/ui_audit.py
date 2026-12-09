@@ -432,7 +432,15 @@ def run(app, out_dir, executable=None, start=(-26.2041, 28.0473), destination="D
         if points:
             page.mouse.click(points[0][0], points[0][1])
             page.wait_for_timeout(1000)
-            audit_state(page, "04-card", check, out)
+        else:
+            # A quiet feed must not quietly remove a state from the audit: the
+            # check count would fall and nothing would say so. Audit it anyway,
+            # and say loudly that there was no card to open.
+            print(
+                "    warning: no incidents on this plan, so the card state is empty"
+            )
+        audit_state(page, "04-card", check, out)
+        if points:
             page.mouse.click(10, 300)  # empty map dismisses
             page.wait_for_timeout(400)
 
