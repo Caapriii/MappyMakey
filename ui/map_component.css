@@ -1078,7 +1078,14 @@
 .mm-map .maplibregl-ctrl-attrib-button {
   width: 22px;
   height: 22px;
-  background-size: 14px;
+  /* The ⓘ is a 24x24 SVG with no `background-size` and no `background-repeat` of
+     its own: MapLibre relies on it matching the 24 px button exactly, once. Making
+     the dot 22 px and shrinking the glyph to 14 px left `repeat` at its default, so
+     the icon tiled — a white disc holding three half "i"s, which is what showed on
+     a phone. Sized in both axes, and pinned to a single centred copy. */
+  background-size: 14px 14px;
+  background-repeat: no-repeat;
+  background-position: center;
 }
 
 /* Popups. The island is mounted in a shadow root, so Streamlit's dark-theme

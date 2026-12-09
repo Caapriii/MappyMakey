@@ -43,6 +43,7 @@ card open**, **suggestions open**, **driving**, **paused**, and **landscape driv
 | The map's canvas (ADR 0027) | 430×300 inside an 892 px map in the harness; taps became 1 px drags | fills the map; out-specified, so stylesheet order cannot decide |
 | Popup typography | Helvetica 12 px, inherited from MapLibre's container | the app's own stack, at the island's size |
 | Map credit | under the panel: visible at 12% opacity, untappable | lifted above the panel, clear of the rail |
+| The credit's ⓘ (found on a phone, not in the audit) | a white disc holding **three half "i"s**: the icon is a 24×24 SVG with no `background-repeat` of its own, so shrinking it to 14 px inside a 22 px dot let `repeat` tile it | sized in both axes, `no-repeat`, centred — and `ui_audit` reads the two computed properties in every state ("and its ⓘ is one glyph") |
 | Panel height → lift | measured only on redraw; a reflow left it 42 px stale | a `ResizeObserver` on the panel re-measures |
 | "Fuel & options" button | white on green, **3.35:1** (needs 4.5) | dark ink on green, ~5.3:1 |
 | Form fields | 46 px field with a 39 px input: 7 px of dead target | input fills the field (44 px) |

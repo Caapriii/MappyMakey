@@ -199,6 +199,20 @@ SNAPSHOT = """() => {
     mode: sheet ? sheet.dataset.mode : null,
     rail: rail ? rect(rail) : null,
     credit: credit ? rect(credit) : null,
+    // The ⓘ is a background-image SVG with no repeat of its own, so any size we
+    // give it other than its 24 px intrinsic one tiles it. Reading the two
+    // properties that decide that is cheaper than comparing screenshots.
+    creditIcon: (() => {
+      const button = q(".maplibregl-ctrl-attrib-button");
+      if (!button) return null;
+      const style = window.getComputedStyle(button);
+      return {
+        repeat: style.backgroundRepeat,
+        size: style.backgroundSize,
+        position: style.backgroundPosition,
+        box: [button.clientWidth, button.clientHeight],
+      };
+    })(),
     hud: (() => {
       const element = q(".mm-hud");
       if (!element || element.hidden) return null;
@@ -303,6 +317,16 @@ def audit_state(page, name, check, out):
             snap["credit"] is None or snap["credit"]["w"] <= 40,
             True,
         )
+        # One glyph, not tiles of one. The icon is a 24x24 SVG with no repeat of its
+        # own, so shrinking it inside a 22 px dot tiled it: a white disc holding three
+        # half "i"s, which is exactly what a phone showed.
+        icon = snap["creditIcon"]
+        if icon is not None:
+            check(
+                f"{name}: and its ⓘ is one glyph",
+                icon["repeat"] == "no-repeat" and icon["position"].startswith("50%"),
+                True,
+            )
         # Vertical separation is the design here, so the test is intersection, not
         # one-axis order.
         if snap["credit"] is not None and snap["rail"] is not None:
