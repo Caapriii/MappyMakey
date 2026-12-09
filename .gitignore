@@ -7,6 +7,7 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+node_modules/
 var/
 # Disposable, in order of size: helium-dev (the dev browser's profile, ~95 MB),
 # vendor-cache (npm tarballs for tools/vendor_ui.py, ~7 MB), nav-harness (built by

@@ -13,7 +13,6 @@ Needs a routing provider for the plan, so it is a release gate, not a unit test.
 
 import argparse
 import functools
-import os
 import sys
 import threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -25,7 +24,6 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import api.server as api  # noqa: E402
 import build_web  # noqa: E402
-from basemap import DEFAULT_TILES  # noqa: E402
 
 START = (-26.2041, 28.0473)
 DESTINATION = "Durban"
@@ -33,11 +31,6 @@ DESTINATION = "Durban"
 
 def run(executable=None):
     from playwright.sync_api import sync_playwright
-
-    # A phone cannot reach Streamlit's `/app/static/tiles/` route, so the APK's
-    # tileset has to be an absolute URL. Deployment decides which (ADR 0033); the
-    # check pins the public mirror so the map has a source either way.
-    os.environ.setdefault("MAPPYMAKEY_TILES_URL", DEFAULT_TILES)
 
     target = build_web.build(ROOT / "var" / "web" / "check")
     handler = functools.partial(SimpleHTTPRequestHandler, directory=str(target))
@@ -124,6 +117,43 @@ def run(executable=None):
             check("and the guidance card is up", bool(driving["banner"]), True)
             check("and a device fix reaches the map", driving["position"], True)
             print(f"   distance: {driving['distance']!r}   banner: {driving['banner'][:48]!r}")
+
+            # The launch textbox: with no tunnel configured, the app asks for one and
+            # then boots against whatever was pasted (the only way a phone behind a
+            # cloudflared tunnel is ever pointed anywhere).
+            setup = context.new_page()
+            setup.set_default_timeout(60000)
+            setup.goto(
+                f"http://127.0.0.1:{page_port}/?setup=1", wait_until="domcontentloaded"
+            )
+            setup.wait_for_selector('input[name="api"]')
+            check(
+                "with no tunnel the app asks for one",
+                setup.is_visible('input[name="api"]'),
+                True,
+            )
+            setup.fill('input[name="api"]', f"http://127.0.0.1:{api_port}")
+            setup.click("#mm-tunnel-save")
+            # Mounted is not drawn: the island mounts first and the sheet paints after.
+            setup.wait_for_function(
+                "() => { const m = document.querySelector('.mm-map');"
+                " return Boolean(m && m.__mmInstance); }",
+                timeout=60000,
+            )
+            setup.wait_for_selector('[data-role="sheet"][data-mode="plan"]')
+            booted = setup.evaluate(
+                """() => {
+                  const tos = [...document.querySelectorAll('[data-role="plan-to"]')];
+                  return {
+                    mounted: Boolean(document.querySelector(".mm-map").__mmInstance),
+                    asked: Boolean(document.querySelector("#mm-tunnel-save")),
+                    reachable: tos.some((el) => el.getClientRects().length > 0),
+                  };
+                }"""
+            )
+            check("and boots against the tunnel it was given", booted["mounted"], True)
+            check("the box does not come back", booted["asked"], False)
+            check("and the plan inputs are reachable", booted["reachable"], True)
             browser.close()
     finally:
         page_server.shutdown()

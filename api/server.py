@@ -34,9 +34,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import plan_inputs  # noqa: E402
 import suggestions  # noqa: E402
 import trip_planning  # noqa: E402
-from basemap import tiles_config  # noqa: E402
+from basemap import TILES_ENV, tiles_config  # noqa: E402
 from page_model import build_map_payload  # noqa: E402
 from stop_view import resolve_selection  # noqa: E402
+
+# The API serves the extract itself, so a phone behind a cloudflared tunnel gets plans
+# and tiles from one address. Range requests from disk are ~2 ms — the reason ADR 0025
+# is fast (ADR 0033).
+TILES_ROUTE = "/tiles/za.pmtiles"
+TILES_FILE = Path(__file__).resolve().parent.parent / "static" / "tiles" / "za.pmtiles"
 
 # The frame the island is told it has. In the APK the webview hands over its real
 # height through `?frame=`; this is the fallback.
@@ -104,8 +110,29 @@ def _tiled(payload):
     and draws nothing. That failure looked exactly like a broken bridge.
     """
     if isinstance(payload, dict):
-        payload.setdefault("tiles", tiles_config())
+        payload.setdefault("tiles", tiles_for_phone())
     return payload
+
+
+def tiles_for_phone():
+    """The tileset as a URL a webview can resolve.
+
+    A webview is not Streamlit, so `/app/static/tiles/` is not a thing it can fetch.
+    When the extract is present the API serves it itself and answers with a
+    **root-relative** pmtiles URL (`pmtiles:///tiles/...`); the client resolves that
+    against whatever address it was pointed at, which is what lets one cloudflared
+    tunnel serve both plans and tiles. `MAPPYMAKEY_TILES_URL` still overrides, for a
+    CDN or a mirror.
+    """
+    configured = (os.getenv(TILES_ENV) or "").strip()
+    if configured:
+        url = configured if configured.startswith("pmtiles://") else (
+            f"pmtiles://{configured}"
+        )
+        return {"url": url, "self_hosted": True}
+    if TILES_FILE.is_file():
+        return {"url": f"pmtiles://{TILES_ROUTE}", "self_hosted": True}
+    return tiles_config()
 
 
 def bootstrap_payload(frame_px=FRAME_PX):
@@ -240,6 +267,55 @@ class Api(BaseHTTPRequestHandler):
 
     server_version = "MappyMakey/1.0"
 
+    def serve_tiles(self):
+        """The extract itself, with Range — what Streamlit's static route did for us.
+
+        A phone cannot fetch `/app/static/tiles/`, and pushing a 232 MB archive through
+        a cloudflared tunnel once per range request is exactly what PMTiles is designed
+        to avoid: the client asks for the byte ranges it needs.
+        """
+        if not TILES_FILE.is_file():
+            self._send({"error": "no tiles on this host"}, 404)
+            return
+        size = TILES_FILE.stat().st_size
+        start, end, status = 0, size - 1, 200
+        header = self.headers.get("Range") or ""
+        if header.startswith("bytes="):
+            first, _, last = header[len("bytes="):].partition("-")
+            try:
+                start = max(0, int(first)) if first else 0
+                end = min(int(last), size - 1) if last else size - 1
+            except ValueError:
+                self._send({"error": "bad range"}, 416)
+                return
+            if start > end:
+                self._send({"error": "bad range"}, 416)
+                return
+            status = 206
+
+        length = end - start + 1
+        self.send_response(status)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(length))
+        self.send_header("Accept-Ranges", "bytes")
+        if status == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header(
+            "Access-Control-Expose-Headers",
+            "Content-Range, Content-Length, Accept-Ranges",
+        )
+        self.end_headers()
+        with TILES_FILE.open("rb") as archive:
+            archive.seek(start)
+            remaining = length
+            while remaining > 0:
+                chunk = archive.read(min(1 << 20, remaining))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                remaining -= len(chunk)
+
     def _send(self, body, status=200):
         # Every answer carries the tileset (see `_tiled`): one place, so no route can
         # forget it and hand the client a map with no source.
@@ -280,6 +356,11 @@ class Api(BaseHTTPRequestHandler):
         self._send({})
 
     def do_GET(self):
+        # Tiles are open on purpose: a PMTiles client cannot carry an API key header,
+        # and the archive is public map data. Everything else is gated.
+        if self.path.startswith("/tiles/"):
+            self.serve_tiles()
+            return
         if not self._allowed():
             return
         path, _, query = self.path.partition("?")

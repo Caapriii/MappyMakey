@@ -4,7 +4,7 @@
   "webDir": "var/web",
   "backgroundColor": "#0e1116",
   "android": {
-    "allowMixedContent": false,
+    "allowMixedContent": true,
     "webContentsDebuggingEnabled": true
   },
   "server": {

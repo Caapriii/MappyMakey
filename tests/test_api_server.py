@@ -39,6 +39,40 @@ def test_the_store_is_bounded(monkeypatch):
     assert len(server.STORE) <= 2
 
 
+def test_the_extract_is_served_with_range(monkeypatch, tmp_path):
+    """Tiles ride the same tunnel as the plans, so they must answer Range requests.
+
+    A PMTiles client asks for byte ranges; without `206` and `Content-Range` MapLibre
+    refetches the whole archive per tile, which is the failure ADR 0025 fixed.
+    """
+    archive = tmp_path / "za.pmtiles"
+    archive.write_bytes(b"0123456789")
+    monkeypatch.setattr(server, "TILES_FILE", archive)
+    httpd, _ = server.in_thread(0)
+    try:
+        import urllib.request
+
+        port = httpd.server_address[1]
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{port}/tiles/za.pmtiles",
+            headers={"Range": "bytes=2-5"},
+        )
+        with urllib.request.urlopen(request) as response:
+            assert response.status == 206
+            assert response.headers["Content-Range"] == "bytes 2-5/10"
+            assert response.read() == b"2345"
+    finally:
+        httpd.shutdown()
+
+
+def test_the_tileset_url_is_root_relative_so_one_tunnel_serves_both(monkeypatch):
+    """What the client resolves against the tunnel address it was given."""
+    monkeypatch.delenv("MAPPYMAKEY_TILES_URL", raising=False)
+    tiles = server.tiles_for_phone()
+    assert tiles["url"] == "pmtiles:///tiles/za.pmtiles"
+    assert tiles["self_hosted"] is True
+
+
 def test_the_rate_limit_lands(monkeypatch):
     monkeypatch.setattr(server, "RATE_LIMIT", 2)
     server.CALLS.clear()

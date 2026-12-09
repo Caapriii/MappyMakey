@@ -87,6 +87,24 @@ static files cannot host one for the app's scope (**ADR 0024** has the proxy tha
 would change it). The same reason means there is no offline mode — the app is
 server-driven by design.
 
+### The APK
+
+For a drive there is an actual Android app: `android/` is a Capacitor shell around the
+same island, talking to `api/` instead of Streamlit (**ADR 0034**).
+
+```bash
+. tools/android_env.sh                    # JDK 17 + SDK, at ~/mm-toolchain
+python -m api --host 0.0.0.0 --port 8912
+cloudflared tunnel --url http://localhost:8912
+
+python tools/build_web.py && npx cap sync android
+cd android && ./gradlew assembleDebug     # → app/build/outputs/apk/debug/app-debug.apk
+```
+
+On launch it asks for the tunnel address and remembers it (`?setup=1` asks again), and
+the basemap comes down that same tunnel — the API serves the extract with Range. Full
+runbook, including why the toolchain lives outside this repo: `docs/apk.md`.
+
 ### Keys you need
 
 | Variable | Used for | Where |
@@ -277,7 +295,7 @@ Decisions are recorded as ADRs, including the ones that *failed* verification.
 | [0031](docs/adr/0031-the-camera-had-no-test.md) | The camera had no test, and the panel's padding easement could cancel the follow glide |
 | [0032](docs/adr/0032-bubbles-become-icons.md) | Markers are glyphs on coloured bubbles — X for a closure, stacked vehicles for traffic, hazard triangle for a crash, pump, pin, chequered flag — with the ink derived from the fill |
 | [0033](docs/adr/0033-the-apk-path-and-the-stub.md) | The APK path: the HTTP stub proves the seam (`coords 301, incidents 2` rendered from a socket), `plan_route`/`page_model` split the session state out, traffic refreshes by 5-minute poll, and background nav gets its own time-boxed spike before any commitment |
-| [0034](docs/adr/0034-the-app-runs-without-streamlit.md) | The app runs without Streamlit: `api/server.py` (token-scoped, keyed, rate-limited), `web/bridge.js` turning the island's triggers into HTTP, and `tools/apk_check.py` proving a real plan, drive and fix over the wire (7/7) |
+| [0034](docs/adr/0034-the-app-runs-without-streamlit.md) | The app runs without Streamlit: `api/server.py` (token-scoped, keyed, rate-limited, and serves the tileset with Range), `web/bridge.js` turning the island's triggers into HTTP with a launch field for the cloudflared tunnel, and a real APK — `tools/apk_check.py` proves a plan, drive and fix over the wire (11/11) |
 
 Decision records also have a [thematic index](docs/adr/README.md).
 

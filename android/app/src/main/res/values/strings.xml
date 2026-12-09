@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">MappyMakey</string>
+    <string name="title_activity_main">MappyMakey</string>
+    <string name="package_name">za.mappymakey.app</string>
+    <string name="custom_url_scheme">za.mappymakey.app</string>
+</resources>
