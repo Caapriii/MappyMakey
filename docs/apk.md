@@ -3,7 +3,8 @@
 The APK builds here. `android/app/build/outputs/apk/debug/app-debug.apk` (4.3 MB,
 `za.mappymakey.app`, targetSdk 34, minSdk 22) is assembled from the same bundle the
 Streamlit page renders, and `tools/apk_check.py` drives that bundle against the real
-API: 11/11 (mount, plan, token, sheet, drive, device fix, and the launch textbox).
+API: 16/16 (mount, plan, token, sheet, the fuel half of the plan, a stop tap and its
+alternatives, drive, device fix, and the launch textbox).
 
 What is **not** done is putting it on a phone and driving with it. No device is attached
 to this machine, so "it installs and the GPS works" is untested — the manifest declares
@@ -91,7 +92,8 @@ That route is deliberately unauthenticated: a PMTiles client cannot send an
 - **Background navigation**: a foreground service keeps the process, not the WebView's
   JS. Screen-off needs a native geolocation plugin and native TTS. That is the
   time-boxed spike, and it is the reason the APK exists.
-- **Stop selection** posts `stop_click` and the bridge ignores it: alternatives for an
-  open stop are a server round trip that has not been wired yet.
+- **Stop selection** posts `stop_click`, and the API answers it
+  (`POST /stop`, with the alternatives the tap costs a provider call for). The page in
+  Streamlit still owns its own panel — that is the one place the two hosts differ.
 - **No service worker / offline shell**: the map needs the network for tiles and the
   API for plans. An installed PWA has the same limitation today (ADR 0024).

@@ -32,6 +32,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import plan_inputs  # noqa: E402
+import stop_view  # noqa: E402
 import suggestions  # noqa: E402
 import trip_planning  # noqa: E402
 from basemap import TILES_ENV, tiles_config  # noqa: E402
@@ -66,25 +67,43 @@ def _now():
 
 
 class TokenStore:
-    """Token → (route, inputs), bounded and expiring. The API's only state."""
+    """Token → (route, inputs, open stop), bounded and expiring. The API's only state."""
 
-    def put(self, token, route, inputs):
+    def put(self, token, route, inputs, selected=None):
         with STORE_LOCK:
-            STORE[token] = (route, inputs, _now() + TOKEN_TTL_S)
+            STORE[token] = (route, inputs, _now() + TOKEN_TTL_S, selected)
             while len(STORE) > MAX_ROUTES:
                 oldest = min(STORE, key=lambda key: STORE[key][2])
                 STORE.pop(oldest, None)
 
-    def get(self, token):
+    def entry(self, token):
+        """Everything held for a token, or None once it has expired."""
         with STORE_LOCK:
             entry = STORE.get(token)
             if not entry:
                 return None
-            route, inputs, expires = entry
+            route, inputs, expires, selected = entry
             if expires <= _now():
                 STORE.pop(token, None)
                 return None
-            return route, inputs
+            return route, inputs, expires, selected
+
+    def get(self, token):
+        found = self.entry(token)
+        return found[:2] if found else None
+
+    def selection(self, token):
+        """Which stop the driver has open, so a second tap on it closes it."""
+        found = self.entry(token)
+        return found[3] if found else None
+
+    def select(self, token, selected):
+        with STORE_LOCK:
+            found = STORE.get(token)
+            if not found:
+                return
+            route, inputs, expires, _ = found
+            STORE[token] = (route, inputs, expires, selected)
 
 
 TOKENS = TokenStore()
@@ -179,12 +198,47 @@ def finish_payload(token, frame_px=FRAME_PX):
         return {"error": "unknown or expired token", "expired": True}
     route, inputs = found
     if route.get("plan_pending"):
-        trip_planning.finish_plan(route)
+        # `finish_plan` returns the finished route; a live detour means it is a
+        # different dict, so the store has to take the answer rather than hope the
+        # one it passed in was mutated (it is not).
+        finished = trip_planning.finish_plan(route)
+        if finished:
+            route = finished
+            TOKENS.put(token, route, inputs, TOKENS.selection(token))
     payload = build_map_payload(
         route, resolve_selection(route, None, inputs.alternatives_radius),
         inputs, frame_px,
     )
     payload["token"] = token
+    return payload
+
+
+def stop_payload(request, frame_px=FRAME_PX):
+    """A tap on a fuel stop: open it, or close it when it is already open.
+
+    The open stop lives here because the alternatives do: opening one costs a
+    provider call, so it cannot be rebuilt on every payload. The toggle is the page's
+    own rule (`app._handle_stop_click`) kept per token — tap the same stop twice and
+    it closes.
+    """
+    token = str(request.get("token") or "")
+    found = TOKENS.get(token)
+    if not found:
+        return {"error": "unknown or expired token", "expired": True}
+    route, inputs = found
+    clicked = str(request.get("station_id") or "")
+    wanted = None if TOKENS.selection(token) == clicked else clicked
+    selection = stop_view.selection_for_stop(
+        route, wanted, inputs.alternatives_radius
+    )
+    # An id that is not on this route opens nothing: a replan can remove a stop.
+    opened = wanted if selection.index is not None else None
+    TOKENS.select(token, opened)
+    payload = build_map_payload(
+        route, selection, inputs, frame_px, selected_stop_id=opened,
+    )
+    payload["token"] = token
+    payload["stop_selected"] = opened is not None
     return payload
 
 
@@ -234,7 +288,7 @@ def traffic_payload(token):
         inputs.avoid_blocked,
         trip_planning.stop_positions(route.get("stops") or ()),
     )
-    TOKENS.put(token, refreshed, inputs)
+    TOKENS.put(token, refreshed, inputs, TOKENS.selection(token))
     rebuilt = build_map_payload(
         refreshed, resolve_selection(refreshed, None, inputs.alternatives_radius),
         inputs, FRAME_PX,
@@ -369,14 +423,37 @@ class Api(BaseHTTPRequestHandler):
         )
         if path.startswith("/healthz"):
             self._send({"ok": True})
-        elif path.startswith("/bootstrap"):
-            self._send(bootstrap_payload())
-        elif path.startswith("/traffic"):
-            self._send(traffic_payload(params.get("token", "")))
-        elif path.startswith("/plan/"):
-            self._send(finish_payload(path[len("/plan/"):]))
-        else:
-            self._send({"error": "not found"}, 404)
+            return
+
+        def work(_request):
+            if path.startswith("/bootstrap"):
+                self._send(bootstrap_payload())
+            elif path.startswith("/traffic"):
+                self._send(traffic_payload(params.get("token", "")))
+            elif path.startswith("/plan/"):
+                self._send(finish_payload(path[len("/plan/"):]))
+            else:
+                self._send({"error": "not found"}, 404)
+
+        self._answer(work, None)
+
+    def _answer(self, work, request):
+        """Answer even when the work raises.
+
+        A traceback used to close the socket with no body at all: the client saw
+        `Failed to fetch`, the map kept the route it already had, and a plan with no
+        fuel stops looked like a plan the driver had not asked for. A JSON error is
+        the difference between "something broke" and nothing.
+        """
+        try:
+            work(request)
+        except Exception as error:  # noqa: BLE001 - the point is not to drop the socket
+            sys.stderr.write(f"api: {type(error).__name__}: {error}\n")
+            self._send(
+                {"error": "the server could not finish that",
+                 "detail": f"{type(error).__name__}: {error}"[:200]},
+                500,
+            )
 
     def do_POST(self):
         if not self._allowed():
@@ -386,14 +463,20 @@ class Api(BaseHTTPRequestHandler):
             self._send({"error": "bad json"}, 400)
             return
         path, _, _ = self.path.partition("?")
-        if path.startswith("/plan"):
-            self._send(plan_payload(body))
-        elif path.startswith("/recalc"):
-            self._send(recalc_payload(body))
-        elif path.startswith("/suggest"):
-            self._send(suggest_payload(body))
-        else:
-            self._send({"error": "not found"}, 404)
+
+        def work(request):
+            if path.startswith("/plan"):
+                self._send(plan_payload(request))
+            elif path.startswith("/recalc"):
+                self._send(recalc_payload(request))
+            elif path.startswith("/stop"):
+                self._send(stop_payload(request))
+            elif path.startswith("/suggest"):
+                self._send(suggest_payload(request))
+            else:
+                self._send({"error": "not found"}, 404)
+
+        self._answer(work, body)
 
     def log_message(self, fmt, *args):
         sys.stderr.write("api: " + (fmt % args) + "\n")
@@ -414,7 +497,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     server = ThreadingHTTPServer((args.host, args.port), Api)
     print(f"api on http://{args.host}:{args.port}/  (POST /plan, GET /plan/<token>,"
-          " GET /traffic?token=, POST /recalc, POST /suggest, GET /bootstrap)")
+          " GET /traffic?token=, POST /recalc, POST /stop, POST /suggest,"
+          " GET /bootstrap)")
     server.serve_forever()
     return 0
 

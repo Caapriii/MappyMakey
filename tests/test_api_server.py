@@ -6,6 +6,42 @@ path (plan, drive, fix) is `tools/apk_check.py`, which does need a provider.
 """
 
 import api.server as server
+import plan_inputs
+
+# The shape `build_map_payload` needs, and nothing more: one stop with a place id,
+# because that is the id the island sends back on a tap.
+ROUTE = {
+    "points": [(-25.0, 28.0), (-25.5, 28.0), (-26.0, 28.0)],
+    "start": (-25.0, 28.0),
+    "end": (-26.0, 28.0),
+    "stops": [
+        {
+            "name": "Engen",
+            "brand": "Engen",
+            "lat": -25.5,
+            "lon": 28.0,
+            "km": 55.6,
+            "place_id": "engen-1",
+            "distance_km": 0.2,
+        }
+    ],
+    "incidents": [],
+    "distance_km": 111.3,
+    "duration_h": 1.5,
+    "tank_size": 60.0,
+    "economy": 12.0,
+    "steps": [],
+}
+
+ALTERNATIVE = {
+    "name": "Shell",
+    "brand": "Shell",
+    "lat": -25.52,
+    "lon": 28.01,
+    "km": 57.0,
+    "place_id": "shell-1",
+    "distance_km": 1.1,
+}
 
 
 def test_bootstrap_draws_the_form_before_any_route():
@@ -71,6 +107,87 @@ def test_the_tileset_url_is_root_relative_so_one_tunnel_serves_both(monkeypatch)
     tiles = server.tiles_for_phone()
     assert tiles["url"] == "pmtiles:///tiles/za.pmtiles"
     assert tiles["self_hosted"] is True
+
+
+def test_a_stop_tap_opens_it_with_alternatives_and_a_second_tap_closes_it(monkeypatch):
+    """The round trip the first APK build dropped on the floor.
+
+    Opening a stop costs a provider call, so the answer is the whole payload with the
+    alternatives in it — not a second request for the client to remember to make.
+    """
+    monkeypatch.setattr(
+        server.stop_view,
+        "alternatives_for_stop",
+        lambda route, index, stop, radius: ([dict(ALTERNATIVE)], {}, None),
+    )
+    server.STORE.clear()
+    server.TOKENS.put("t", {**ROUTE}, plan_inputs.stored_inputs({}))
+
+    opened = server.stop_payload({"token": "t", "station_id": "place:engen-1"})
+    assert opened["stop_selected"] is True
+    assert [stop["selected"] for stop in opened["stops"]] == [True]
+    assert [alternative["name"] for alternative in opened["alternatives"]] == ["Shell"]
+
+    closed = server.stop_payload({"token": "t", "station_id": "place:engen-1"})
+    assert closed["stop_selected"] is False
+    assert [stop["selected"] for stop in closed["stops"]] == [False]
+    assert closed["alternatives"] == []
+
+
+def test_a_stop_id_that_is_not_on_the_route_opens_nothing():
+    """A replan can remove the stop that was open; the click must not open a ghost."""
+    server.STORE.clear()
+    server.TOKENS.put("t", {**ROUTE}, plan_inputs.stored_inputs({}))
+    reply = server.stop_payload({"token": "t", "station_id": "place:gone"})
+    assert reply["stop_selected"] is False
+    assert server.TOKENS.selection("t") is None
+
+
+def test_a_stop_tap_without_a_route_is_refused():
+    server.STORE.clear()
+    reply = server.stop_payload({"token": "nope", "station_id": "place:engen-1"})
+    assert reply["expired"] is True
+
+
+def test_the_live_poll_keeps_the_open_stop_open(monkeypatch):
+    """Traffic refreshes replace the route but not the stops, so a tap must survive."""
+    server.STORE.clear()
+    server.TOKENS.put("t", {**ROUTE}, plan_inputs.stored_inputs({}), "place:engen-1")
+    monkeypatch.setattr(
+        server.trip_planning, "with_live_incidents", lambda route, *a, **k: route
+    )
+    server.traffic_payload("t")
+    assert server.TOKENS.selection("t") == "place:engen-1"
+
+
+def test_a_raising_route_answers_json_instead_of_dropping_the_socket(monkeypatch):
+    """The failure that hid the missing fuel stops.
+
+    `finish_plan` wrote `st.session_state` and raised inside the handler, so the
+    connection closed with no body: the client reported `Failed to fetch` and the map
+    stayed on the first-phase route. An error the client can read is worth more than
+    a traceback nobody sees.
+    """
+    monkeypatch.setattr(
+        server, "bootstrap_payload", lambda *a, **k: (_ for _ in ()).throw(KeyError("boom"))
+    )
+    httpd, _ = server.in_thread(0)
+    try:
+        import json
+        import urllib.error
+        import urllib.request
+
+        port = httpd.server_address[1]
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/bootstrap")
+            raise AssertionError("the route was supposed to fail")
+        except urllib.error.HTTPError as error:
+            assert error.code == 500
+            body = json.loads(error.read())
+        assert body["error"]
+        assert "boom" in body["detail"]
+    finally:
+        httpd.shutdown()
 
 
 def test_the_rate_limit_lands(monkeypatch):

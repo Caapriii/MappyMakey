@@ -336,11 +336,17 @@ def finish_plan(route):
     """The second half: live traffic, fuel stops, the line through them, details.
 
     Called by the page on the rerun *after* the road was drawn, so the driver is
-    looking at their route while this runs. Returns True when it changed the
-    route.
+    looking at their route while this runs. Returns the finished route — a **new**
+    dict when a live detour came back from the router, which is why returning it
+    matters — or None when there was nothing pending.
+
+    It returns instead of storing because the API calls it too, and an API has no
+    `st.session_state` to write into. The two writes that used to be here were the
+    reason `GET /plan/<token>` raised `KeyError: 'route_revision'` and closed the
+    socket: every APK plan arrived with no fuel stops at all (ADR 0034).
     """
     if not route or route.get("plan_pending") != PLAN_PENDING_FUEL:
-        return False
+        return None
 
     tank_size = route.get("tank_size") or 60
     economy = route.get("economy") or 12.0
@@ -361,9 +367,7 @@ def finish_plan(route):
         _route_through_stops(route, route["start"], route["end"])
     _attach_station_details(route)
     route.pop("plan_pending", None)
-    st.session_state["route"] = route
-    bump_route_revision()
-    return True
+    return route
 
 
 def _planned_route(

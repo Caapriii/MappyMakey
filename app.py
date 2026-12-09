@@ -19,7 +19,7 @@ import plan_inputs
 import suggestions
 from map_view import render_map
 from page_model import build_map_payload
-from shell import inject_shell_css, install_session_defaults
+from shell import bump_route_revision, inject_shell_css, install_session_defaults
 from stop_view import render_stop_panel, resolve_selection
 from trip_planning import finish_plan, handle_recalc, plan_trip
 
@@ -212,8 +212,14 @@ if _handle_suggestion_request(map_result, bool(route)):
 
 # The route is on screen before its fuel plan is: the second half runs here,
 # after the map has drawn, so the driver waits looking at the road (ADR 0019).
-if route and route.get("plan_pending") and finish_plan(route):
-    st.rerun()
+# `finish_plan` returns the finished route rather than storing it, so the API can
+# call the same function (ADR 0034).
+if route and route.get("plan_pending"):
+    finished_route = finish_plan(route)
+    if finished_route:
+        st.session_state["route"] = finished_route
+        bump_route_revision()
+        st.rerun()
 
 if route:
     _handle_stop_click(map_result, selected_stop_id)

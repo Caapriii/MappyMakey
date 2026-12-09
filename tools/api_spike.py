@@ -79,7 +79,9 @@ def live_payload(request):
     )
     if route.get("plan_pending"):
         try:
-            if trip_planning.finish_plan(route):
+            finished = trip_planning.finish_plan(route)
+            if finished:
+                route = finished
                 payload = page_model.build_map_payload(
                     route, resolve_selection(route, None, inputs.alternatives_radius),
                     inputs, FRAME_PX,

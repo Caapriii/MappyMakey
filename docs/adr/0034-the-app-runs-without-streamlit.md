@@ -54,8 +54,7 @@ code that ships in the PWA, because they always were client-side (ADR 0006).
 
 ## Deliberately not done
 
-- **No stop-selection round trip.** `stop_click` is a no-op in the bridge today; a
-  selected stop's alternatives are a server call that has not been wired.
+- **No stop-selection round trip** *(since done — see the amendment below)*.
 - **No background work.** Screen-off navigation is its own spike (ADR 0033), and a
   foreground service does not solve it.
 
@@ -88,10 +87,36 @@ does the runtime prompt, but only for permissions the manifest declares — with
 the map plans and guidance never starts), and `allowMixedContent` +
 `usesCleartextTraffic` so a typed LAN `http://` address works as well as a tunnel.
 
-`tools/apk_check.py` is 11 checks now: the seven above plus the launch box (it asks when
-nothing is configured, boots against what was typed, does not ask again, and the plan
-inputs are reachable). What is still untested is the only thing that matters next —
-installing it on a phone and driving.
+`tools/apk_check.py` is 16 checks now: the seven above plus the launch box (it asks
+when nothing is configured, boots against what was typed, does not ask again, and the
+plan inputs are reachable), the fuel half of the plan, and a stop tap.
+
+### The stop tap found the bug the whole APK was living with
+
+Wiring `stop_click` needed a stop to tap, and the check had no stop because the
+default trip (60 L × 12 km/L = 720 km, Johannesburg to Durban = 570 km) needs none.
+Asking for a 30 L tank asked the planner for one — and `GET /plan/<token>` answered
+**200 with zero stops**, because `finish_plan` still wrote `st.session_state["route"]`
+and bumped `route_revision`. In the API that raised `KeyError`, the handler died
+mid-request, and the socket closed with no body at all: the client reported
+`Failed to fetch`, the map kept the first half, and the driver got a route with no
+fuel stops. Every APK plan had been like that since the API existed. Nothing caught it
+because no check asserted the second phase had arrived.
+
+Three fixes, all the same shape as the ones above:
+
+- **`finish_plan` returns the finished route** instead of storing it — and the caller
+  must *take* it, because a live detour comes back as a different dict.
+- **The handler answers even when the work raises**: a JSON 500 with the exception,
+  never a dropped connection. "Something broke" and silence are not the same message.
+- **The check waits for the second phase** before asserting, because it is a second
+  request that lands seconds later; sampling early is how zero looked like success.
+
+Stop selection itself is `POST /stop`: the open stop is stored per token (so a second
+tap closes it), `stop_view.selection_for_stop` is the pure half of `resolve_selection`
+(`alternatives_for_stop` is its fetch), and the answer is a whole payload with the
+alternatives in it — one request, because the alternatives are what the tap costs.
+
 
 ## Consequence
 

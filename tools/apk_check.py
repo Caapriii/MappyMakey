@@ -73,8 +73,29 @@ def run(executable=None):
             state = page.evaluate("() => !!document.querySelector('.mm-map')")
             check("the island mounts with no Streamlit", state, True)
 
-            page.fill('[data-role="plan-to"]', DESTINATION)
-            page.click('[data-role="plan-go"]')
+            def field(role):
+                """The visible copy of a plan field.
+
+                The island renders the plan pane more than once (the sheet and the
+                fallback layout), so a plain selector can land on the hidden one.
+                """
+                return page.locator(f'[data-role="{role}"]:visible').first
+
+            field("plan-to").fill(DESTINATION)
+            # "Fuel & options" is a collapsed disclosure, and the tank lives inside it.
+            # Opening it directly rather than tapping the summary keeps the check about
+            # the values, not about where a thumb lands.
+            page.evaluate(
+                "() => { const more = document.querySelector('.mm-plan__more');"
+                " if (more) more.open = true; }"
+            )
+            # A tank that cannot reach Durban needs a fuel stop, and a stop is the only
+            # way to check the tap. At the default 60 L × 12 km/L (720 km) this 570 km
+            # trip is one tank and the planner correctly finds no stop — which is
+            # exactly how a crashing second phase stayed invisible.
+            field("plan-tank").fill("30")
+            field("plan-radius").select_option("10")
+            field("plan-go").click()
             page.wait_for_selector('[data-role="sheet"][data-mode="trip"]')
 
             def instance():
@@ -90,6 +111,7 @@ def run(executable=None):
                       return {
                         coordinates: (i.coordinates || []).length,
                         incidents: i.markers.incidents.length,
+                        stops: ((i.payload && i.payload.stops) || []).length,
                         navigating: i.navigating,
                         position: Boolean(i.position),
                         token: i.payload && i.payload.token,
@@ -104,6 +126,65 @@ def run(executable=None):
             check("a real plan arrives over HTTP", trip and trip["coordinates"] > 100, True)
             check("and it carries a token for the next call", bool(trip["token"]), True)
             check("the sheet is the trip's now", (trip["title"] or "").startswith("5"), True)
+
+            # The fuel half is a second request, seconds after the road (ADR 0019).
+            # Sampling before it lands is how "0 stops" looked like a plan, so this
+            # waits — and a timeout is itself the finding.
+            try:
+                page.wait_for_function(
+                    "() => { const i = document.querySelector('.mm-map').__mmInstance;"
+                    " return Boolean(i && i.payload && (i.payload.stops || []).length); }",
+                    timeout=180000,
+                )
+                stops_arrived = True
+            except Exception:  # noqa: BLE001 - a timeout here is the answer
+                stops_arrived = False
+            trip = instance()
+            check("the second phase delivers fuel stops", stops_arrived, True)
+            print(f"   stops: {trip['stops']}")
+
+            # A tap on a fuel stop: the island posts it, the API resolves the stop and
+            # its alternatives, and answers with a payload. This was a no-op in the
+            # first APK build. The dot can sit under the sheet at this viewport, and
+            # hit-testing is `ui_audit`'s job, so the tap is dispatched directly.
+            page.evaluate(
+                "() => { const dot = document.querySelector('.mm-dot--stop');"
+                " if (dot) dot.click(); }"
+            )
+            page.wait_for_selector(".mm-dot--stop.is-selected")
+            opened = page.evaluate(
+                """() => {
+                  const island = document.querySelector(".mm-map").__mmInstance;
+                  const data = island.payload || {};
+                  return {
+                    selected: (data.stops || []).filter((s) => s.selected).length,
+                    alternatives: (data.alternatives || []).length,
+                  };
+                }"""
+            )
+            check("a stop tap opens it", opened["selected"], 1)
+            check("and its alternatives arrive", opened["alternatives"] > 0, True)
+            print(f"   alternatives: {opened['alternatives']}")
+
+            page.evaluate(
+                "() => document.querySelector('.mm-dot--stop.is-selected')?.click()"
+            )
+            page.wait_for_function(
+                "() => !document.querySelector('.mm-dot--stop.is-selected')",
+                timeout=60000,
+            )
+            closed = page.evaluate(
+                """() => {
+                  const island = document.querySelector(".mm-map").__mmInstance;
+                  const data = island.payload || {};
+                  return {
+                    selected: (data.stops || []).filter((s) => s.selected).length,
+                    alternatives: (data.alternatives || []).length,
+                  };
+                }"""
+            )
+            check("a second tap closes it", closed["selected"], 0)
+            check("and the alternatives go with it", closed["alternatives"], 0)
 
             page.click('[data-role="start"]')
             page.wait_for_timeout(2500)

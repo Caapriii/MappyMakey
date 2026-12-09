@@ -170,8 +170,8 @@ def test_a_trip_can_start_where_the_phone_is(monkeypatch):
 
 
 def test_finishing_a_route_that_is_already_finished_does_nothing():
-    assert trip_planning.finish_plan({"points": []}) is False
-    assert trip_planning.finish_plan(None) is False
+    assert trip_planning.finish_plan({"points": []}) is None
+    assert trip_planning.finish_plan(None) is None
 
 
 def _fail_if_called(*args, **kwargs):

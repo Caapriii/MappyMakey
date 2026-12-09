@@ -133,8 +133,14 @@ async function trigger(name, value) {
       draw({ ...payload, suggestion: answer });
       return;
     }
-    // stop_click selects a stop on the client; there is nothing for the server to
-    // do yet, so the payload stands and the selection stays where the island put it.
+    if (name === "stop_click") {
+      // A tap on a fuel stop. The open stop lives on the server, because that is also
+      // where its alternatives come from (a provider call) — so opening one is a
+      // request, and tapping it again closes it there too.
+      if (!token) return;
+      draw(await call("/stop", { token, station_id: value }));
+      return;
+    }
   } catch (error) {
     console.error("mappyMakey bridge:", name, error);
     draw({ ...payload, plan: { ...(payload || {}).plan, error: String(error.message || error) } });
