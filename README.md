@@ -101,9 +101,11 @@ python tools/build_web.py && npx cap sync android
 cd android && ./gradlew assembleDebug     # → app/build/outputs/apk/debug/app-debug.apk
 ```
 
-On launch it asks for the tunnel address and remembers it (`?setup=1` asks again), and
-the basemap comes down that same tunnel — the API serves the extract with Range. Full
-runbook, including why the toolchain lives outside this repo: `docs/apk.md`.
+On launch it asks for the tunnel address — every launch, because a `trycloudflare` host
+changes whenever the tunnel restarts — with a one-tap paste of the link you copied, and
+the basemap comes down that same tunnel: the API serves the extract with Range. A
+straight answer. Full runbook, including why the toolchain lives outside this repo:
+`docs/apk.md`.
 
 ### Keys you need
 

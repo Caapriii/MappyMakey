@@ -8,43 +8,74 @@
 import mount from "./bundle.mjs";
 
 const params = new URLSearchParams(location.search);
-const SAVED_KEY = "mm-api";
-const forceSetup = params.get("setup") === "1";
-const saved = localStorage.getItem(SAVED_KEY) || "";
-const metaApi = (document.querySelector('meta[name="mm-api"]') || {}).content || "";
-
-// Precedence: an explicit ?api=, then the saved tunnel, then whatever the build baked
-// in. `?setup=1` reopens the box, which is the only way back once a tunnel is saved.
-const API = (
-  forceSetup ? "" : params.get("api") || saved || metaApi
-).replace(/\/$/, "");
+// A hint for the next launch and nothing more: the address a trycloudflare tunnel
+// hands out changes every time cloudflared restarts, so a stored one is as likely to
+// be wrong as right. The app asks on every launch and only pre-fills the old value.
+const LAST_KEY = "mm-api";
 
 const TRAFFIC_POLL_MS = 5 * 60 * 1000; // the incident TTL is 2 min (ADR 0033)
+let API = "";
 let payload = null;
 let token = null;
 let polling = null;
+let panel = null;
 
-// A tunnel address changes every time cloudflared restarts, so the app asks rather
-// than pretending to know. One text box on launch, no settings screen.
-function askForTunnel() {
-  const panel = document.createElement("form");
-  panel.style.cssText = [
+// "Nothing answered" is a different failure from "the server said no": the first is a
+// dead tunnel the driver can fix with a new link, the second is ours to report.
+function unreachable(message) {
+  const error = new Error(message);
+  error.unreachable = true;
+  return error;
+}
+
+// Ask the address whether it is the API before trusting it with a plan. Eight seconds
+// is a paste-and-press budget, not a patience test.
+async function reachable(address) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch(`${address}/healthz`, { signal: controller.signal });
+    return response.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// A tunnel address changes every time cloudflared restarts, so the app asks on every
+// launch rather than pretending to know. One text box, no settings screen.
+function askForTunnel(reason) {
+  if (panel) {
+    // Already asking: a second failure while the box is up only changes the reason.
+    if (reason) setBoxError(reason);
+    return;
+  }
+
+  const box = document.createElement("form");
+  box.style.cssText = [
     "position:fixed", "inset:0", "z-index:99", "display:flex",
-    "flex-direction:column", "gap:0.6rem", "justify-content:center",
-    "padding:1.4rem", "background:#0e1116", "color:#e8eef7",
+    "overflow-y:auto", "-webkit-overflow-scrolling:touch",
+    "background:#0e1116", "color:#e8eef7",
     "font:16px/1.4 system-ui, sans-serif",
   ].join(";");
+  const inner = document.createElement("div");
+  // Centred when there is room, scrollable when the keyboard takes the room away.
+  inner.style.cssText =
+    "margin:auto;display:flex;flex-direction:column;gap:0.6rem;width:100%;" +
+    "max-width:32rem;padding:1.4rem;padding-bottom:max(1.4rem,env(safe-area-inset-bottom))";
   const title = document.createElement("h1");
   title.textContent = "MappyMakey";
   title.style.cssText = "margin:0 0 0.2rem;font-size:1.15rem";
   const hint = document.createElement("p");
   hint.textContent =
-    "Paste the cloudflared tunnel address this build should talk to.";
+    "Paste today's cloudflared tunnel address. It changes whenever the tunnel restarts, "
+    + "so the app asks every time it starts.";
   hint.style.cssText = "margin:0 0 0.4rem;color:#c8d3e0;font-size:0.9rem";
   const input = document.createElement("input");
   input.name = "api";
   input.placeholder = "https://random-words.trycloudflare.com";
-  input.value = saved;
+  input.value = localStorage.getItem(LAST_KEY) || "";
   input.autocapitalize = "off";
   input.autocorrect = "off";
   input.spellcheck = false;
@@ -55,27 +86,86 @@ function askForTunnel() {
   const button = document.createElement("button");
   button.type = "submit";
   button.id = "mm-tunnel-save";
-  button.textContent = "Use this tunnel";
+  button.textContent = "Connect";
   button.style.cssText =
     "min-height:48px;border:0;border-radius:999px;background:#4ea1ff;" +
     "color:#04121f;font-size:1rem;font-weight:700";
+  const error = document.createElement("p");
+  error.id = "mm-tunnel-error";
+  error.setAttribute("role", "alert");
+  error.style.cssText = "margin:0;color:#ff9d9d;font-size:0.9rem";
+  error.hidden = true;
   const later = document.createElement("p");
-  later.textContent = "Add ?setup=1 to the address to change it later.";
+  later.textContent =
+    "The map's tiles come down the same tunnel, so this is the only address to set.";
   later.style.cssText = "margin:0;color:#c8d3e0;font-size:0.8rem";
-  panel.append(title, hint, input, button, later);
-  panel.addEventListener("submit", (event) => {
-    event.preventDefault();
+  const paste = document.createElement("button");
+  paste.type = "button";
+  paste.id = "mm-tunnel-paste";
+  paste.textContent = "Paste the copied link";
+  // Asking on every launch is only reasonable if pasting is one tap: the driver just
+  // copied the address out of the cloudflared output.
+  paste.style.cssText =
+    "min-height:44px;border-radius:999px;border:1px solid #2b3a4a;background:none;" +
+    "color:#c8d3e0;font-size:0.9rem;font-weight:600";
+
+  inner.append(title, hint, input, error, button, paste, later);
+  box.append(inner);
+
+  async function connect() {
     const value = input.value.trim().replace(/\/$/, "");
     if (!value) return;
-    localStorage.setItem(SAVED_KEY, value);
-    // Reload without ?setup=1, or the box asks again on the page we land on.
-    const clean = new URL(location.href);
-    clean.searchParams.delete("setup");
-    clean.searchParams.delete("api");
-    location.replace(clean.toString());
+    button.disabled = true;
+    paste.disabled = true;
+    button.textContent = "Checking\u2026";
+    error.hidden = true;
+    const ok = await reachable(value);
+    button.disabled = false;
+    paste.disabled = false;
+    button.textContent = "Connect";
+    if (!ok) {
+      // The most common paste is yesterday's address, so say what that looks like.
+      setBoxError(
+        "Nothing answered at that address. If cloudflared was restarted, the link is " +
+        "a new one \u2014 paste that.",
+      );
+      return;
+    }
+    API = value;
+    localStorage.setItem(LAST_KEY, value);
+    box.remove();
+    panel = null;
+    boot();
+  }
+
+  box.addEventListener("submit", (event) => {
+    event.preventDefault();
+    connect();
   });
-  document.body.append(panel);
+  paste.addEventListener("click", async () => {
+    try {
+      const text = (await navigator.clipboard.readText()).trim();
+      if (!text) {
+        setBoxError("The clipboard is empty.");
+        return;
+      }
+      input.value = text;
+      await connect();
+    } catch {
+      setBoxError("Could not read the clipboard \u2014 long-press the box and paste.");
+    }
+  });
+  document.body.append(box);
+  panel = box;
+  if (reason) setBoxError(reason);
   input.focus();
+}
+
+function setBoxError(message) {
+  const error = panel && panel.querySelector("#mm-tunnel-error");
+  if (!error) return;
+  error.textContent = message;
+  error.hidden = false;
 }
 
 // Tiles come from the same tunnel as the plans, so the root-relative URL the API
@@ -88,11 +178,17 @@ function tilesFor(url) {
 }
 
 async function call(path, body) {
-  const response = await fetch(API + path, {
-    method: body === undefined ? "GET" : "POST",
-    headers: { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  let response;
+  try {
+    response = await fetch(API + path, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    // No HTTP status at all: the tunnel is gone, not the server saying no.
+    throw unreachable(`${API} did not answer`);
+  }
   if (!response.ok) {
     throw new Error(`${path}: HTTP ${response.status}`);
   }
@@ -143,6 +239,11 @@ async function trigger(name, value) {
     }
   } catch (error) {
     console.error("mappyMakey bridge:", name, error);
+    if (error.unreachable) {
+      // The tunnel died mid-request — which, with trycloudflare, is a restart away.
+      askForTunnel("Lost the server. Paste the tunnel's new address.");
+      return;
+    }
     draw({ ...payload, plan: { ...(payload || {}).plan, error: String(error.message || error) } });
   }
 }
@@ -165,14 +266,25 @@ async function boot() {
   try {
     draw(await call("/bootstrap"));
   } catch (error) {
-    // No API is the one failure the driver must see: an empty map with the form.
+    // An API that cannot be reached is the one failure the driver must be able to act
+    // on, and an empty payload is not a screen: the sheet hides itself when there is
+    // nothing in it, so the app looked like a map with no UI and no way back.
     console.error("mappyMakey bridge: bootstrap", error);
-    draw({ mode: "plan", schema_version: 3, empty: true, frame_px: Math.round(window.innerHeight) });
+    askForTunnel(
+      error.unreachable
+        ? "That address did not answer. Start the tunnel, then paste the new link."
+        : `The server answered with an error: ${error.message}`,
+    );
+    return;
   }
   pollTraffic();
 }
 
-if (API) {
+// An explicit `?api=` is how the checks and the nav harness point the bundle somewhere;
+// everything else is a real launch, and a real launch asks.
+const fromQuery = (params.get("api") || "").replace(/\/$/, "");
+if (fromQuery && params.get("setup") !== "1") {
+  API = fromQuery;
   boot();
 } else {
   askForTunnel();

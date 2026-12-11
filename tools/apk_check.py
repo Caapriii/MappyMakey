@@ -13,6 +13,7 @@ Needs a routing provider for the plan, so it is a release gate, not a unit test.
 
 import argparse
 import functools
+import socket
 import sys
 import threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -27,6 +28,15 @@ import build_web  # noqa: E402
 
 START = (-26.2041, 28.0473)
 DESTINATION = "Durban"
+
+
+def _closed_port():
+    """A port nothing listens on: yesterday's tunnel, or a typo."""
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+    probe.close()
+    return port
 
 
 def run(executable=None):
@@ -58,7 +68,10 @@ def run(executable=None):
             context = browser.new_context(
                 viewport={"width": 430, "height": 900}, has_touch=True
             )
-            context.grant_permissions(["geolocation"], origin=f"http://127.0.0.1:{page_port}")
+            context.grant_permissions(
+                ["geolocation", "clipboard-read", "clipboard-write"],
+                origin=f"http://127.0.0.1:{page_port}",
+            )
             context.set_geolocation({"latitude": START[0], "longitude": START[1]})
             page = context.new_page()
             page.set_default_timeout(180000)
@@ -199,9 +212,9 @@ def run(executable=None):
             check("and a device fix reaches the map", driving["position"], True)
             print(f"   distance: {driving['distance']!r}   banner: {driving['banner'][:48]!r}")
 
-            # The launch textbox: with no tunnel configured, the app asks for one and
-            # then boots against whatever was pasted (the only way a phone behind a
-            # cloudflared tunnel is ever pointed anywhere).
+            # The launch textbox. A trycloudflare address changes every time the
+            # tunnel restarts, so the app asks on *every* launch and keeps the old
+            # value only as a pre-fill.
             setup = context.new_page()
             setup.set_default_timeout(60000)
             setup.goto(
@@ -233,8 +246,98 @@ def run(executable=None):
                 }"""
             )
             check("and boots against the tunnel it was given", booted["mounted"], True)
-            check("the box does not come back", booted["asked"], False)
+            check("the box goes away once it is connected", booted["asked"], False)
             check("and the plan inputs are reachable", booted["reachable"], True)
+
+            # A relaunch asks again: the address is a launch fact, not a setting. This
+            # is a fresh page with the same storage, which is what tapping the icon
+            # after the tunnel has restarted looks like.
+            relaunch = context.new_page()
+            relaunch.set_default_timeout(60000)
+            relaunch.goto(f"http://127.0.0.1:{page_port}/", wait_until="domcontentloaded")
+            relaunch.wait_for_selector("#mm-tunnel-save")
+            asked_again = relaunch.evaluate(
+                """() => ({
+                  box: Boolean(document.querySelector("#mm-tunnel-save")),
+                  mounted: Boolean(
+                    (document.querySelector(".mm-map") || {}).__mmInstance
+                  ),
+                  prefilled: (document.querySelector('input[name="api"]') || {}).value || "",
+                })"""
+            )
+            check("a relaunch asks for the tunnel again", asked_again["box"], True)
+            check("and does not guess at it", bool(asked_again["prefilled"]), True)
+            check("and shows no map until it has one", asked_again["mounted"], False)
+
+            # The shortcut that makes asking every launch reasonable: copy the link
+            # from the cloudflared output, tap once.
+            relaunch.evaluate(
+                "(value) => navigator.clipboard.writeText(value)",
+                f"http://127.0.0.1:{api_port}",
+            )
+            relaunch.click("#mm-tunnel-paste")
+            relaunch.wait_for_function(
+                "() => Boolean((document.querySelector('.mm-map') || {}).__mmInstance)",
+                timeout=60000,
+            )
+            pasted = relaunch.evaluate(
+                """() => ({
+                  box: Boolean(document.querySelector("#mm-tunnel-save")),
+                  mounted: Boolean(
+                    (document.querySelector(".mm-map") || {}).__mmInstance
+                  ),
+                })"""
+            )
+            check("a pasted link connects in one tap", pasted["mounted"], True)
+            check("and the box closes", pasted["box"], False)
+
+            # A dead address is the failure a driver actually hits: yesterday's link.
+            # It has to say so, and it must not boot a map with no UI behind it.
+            dead = _closed_port()
+            stale = context.new_page()
+            stale.set_default_timeout(60000)
+            stale.goto(
+                f"http://127.0.0.1:{page_port}/?api=http://127.0.0.1:{dead}",
+                wait_until="domcontentloaded",
+            )
+            stale.wait_for_selector("#mm-tunnel-error")
+            stale_state = stale.evaluate(
+                """() => {
+                  const error = document.querySelector("#mm-tunnel-error");
+                  return {
+                    box: Boolean(document.querySelector("#mm-tunnel-save")),
+                    said: Boolean(error && !error.hidden && error.textContent.length > 20),
+                    // The page ships the island's markup as a shell, so "not mounted"
+                    // is the instance, not the class: a shell is the same either way.
+                    mounted: Boolean(
+                      (document.querySelector(".mm-map") || {}).__mmInstance
+                    ),
+                  };
+                }"""
+            )
+            check("a dead tunnel puts the box back", stale_state["box"], True)
+            check("and says why", stale_state["said"], True)
+            check("and mounts no map behind it", stale_state["mounted"], False)
+
+            # And a wrong paste is refused at the door rather than after a reload.
+            stale.fill('input[name="api"]', f"http://127.0.0.1:{dead}")
+            stale.click("#mm-tunnel-save")
+            stale.wait_for_function(
+                "() => { const e = document.querySelector('#mm-tunnel-error');"
+                " return Boolean(e && !e.hidden"
+                " && /Nothing answered/.test(e.textContent)); }",
+                timeout=60000,
+            )
+            refused = stale.evaluate(
+                """() => ({
+                  box: Boolean(document.querySelector("#mm-tunnel-save")),
+                  mounted: Boolean(
+                    (document.querySelector(".mm-map") || {}).__mmInstance
+                  ),
+                })"""
+            )
+            check("a wrong address is refused, not loaded", refused["box"], True)
+            check("and still mounts nothing", refused["mounted"], False)
             browser.close()
     finally:
         page_server.shutdown()

@@ -3,13 +3,14 @@
 The APK builds here. `android/app/build/outputs/apk/debug/app-debug.apk` (4.3 MB,
 `za.mappymakey.app`, targetSdk 34, minSdk 22) is assembled from the same bundle the
 Streamlit page renders, and `tools/apk_check.py` drives that bundle against the real
-API: 16/16 (mount, plan, token, sheet, the fuel half of the plan, a stop tap and its
-alternatives, drive, device fix, and the launch textbox).
+API: 26/26 (mount, plan, token, sheet, the fuel half of the plan, a stop tap and its
+alternatives, drive, device fix, and every launch-box path: asking, aborting, pasting,
+a dead address and a wrong one).
 
-What is **not** done is putting it on a phone and driving with it. No device is attached
-to this machine, so "it installs and the GPS works" is untested — the manifest declares
-what that needs (`ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`, cleartext for a LAN
-API), and nothing more can honestly be claimed from here.
+It has been installed and opened on a phone. Driving with it is untested — location
+permission behaviour, WebView `speechSynthesis` and readability at speed are still
+unmeasured. The manifest declares what those need (`ACCESS_FINE_LOCATION`,
+`ACCESS_COARSE_LOCATION`, cleartext for a LAN API).
 
 ## What already works
 
@@ -22,8 +23,10 @@ python tools/apk_check.py --executable /opt/helium-browser-bin/helium
 
 `apk_check` builds `var/web` with the same `map_view` HTML/CSS/JS the page uses, serves
 it statically, starts the real API, plans a real route through it, presses Start, moves a
-fake device and checks the guidance card follows. It also opens the app with no tunnel
-configured, types one in, and checks the app boots against it and does not ask again.
+fake device and checks the guidance card follows. It also drives the launch box through
+every path that matters: it asks when there is nothing to go on, connects when given a
+working address, refuses one nothing answers at, brings the box back when a stale
+address stops working, and pastes from the clipboard in one tap.
 
 ## The toolchain, and why it is not in this repo
 
@@ -52,22 +55,32 @@ was run once — do not run it again, it will overwrite the manifest edits.
 
 ## Pointing it at a tunnel (the launch textbox)
 
-The APK does not know where the API is, and a `trycloudflare.com` address changes every
-time cloudflared restarts. So it asks:
+A `trycloudflare.com` address changes every time cloudflared restarts, so the app asks
+**on every launch** and remembers nothing: the value it keeps is a pre-fill for the
+input, never an address it trusts.
 
 ```bash
 python -m api --host 0.0.0.0 --port 8912
 cloudflared tunnel --url http://localhost:8912     # https://random-words.trycloudflare.com
 ```
 
-Open the app with no tunnel saved and it shows one field — "Paste the cloudflared tunnel
-address" — plus a Save button. Save writes it to `localStorage` and reloads; from then on
-the app boots straight into the map. `?setup=1` on the address brings the box back.
+Copy that address, open the app, tap **Paste the copied link** (or type it) and
+**Connect**. Connect asks `${address}/healthz` first, so a wrong paste is refused at the
+door with a sentence instead of booting into a broken screen. Nothing else is stored.
 
-The address is the **only** thing the build bakes, and it does not bake one: precedence is
-`?api=` → saved → `meta[name="mm-api"]` from `tools/build_web.py --api …`. A LAN address
-(`http://192.168.1.153:8912`) works too — `allowMixedContent` and
-`usesCleartextTraffic` are on for exactly that, which a release build should tighten.
+Two failures lead back to the box rather than to a dead screen:
+
+- the launch address does not answer — the box returns with the reason;
+- a call fails mid-session because the tunnel restarted — same.
+
+That second case used to be the worst bug in the app. An unreachable API used to draw an
+*empty* payload, and an empty payload is not a screen: the sheet hides itself when there
+is nothing in it, so the app showed a map with no UI and no way back — which is exactly
+what "reopening the app shows only the map" was.
+
+`?api=` in the URL still wins, for the checks and the nav harness, and `?setup=1` forces
+the box. A LAN address (`http://192.168.1.153:8912`) works too: `allowMixedContent` and
+`usesCleartextTraffic` are on for that, and a release build should tighten both.
 
 ## Tiles ride the same tunnel
 
@@ -83,12 +96,12 @@ That route is deliberately unauthenticated: a PMTiles client cannot send an
 
 ## Known gaps, in the order they bite
 
-- **No device has run it.** The APK builds and the same bundle passes 11 checks in a
-  desktop Chromium. Location permission behaviour, WebView `speechSynthesis`, and how
-  the map looks on a 6" screen at 60 km/h are unverified until it is installed.
+- **It has not been driven.** It installs and opens on a phone; the same bundle passes 26
+  checks in a desktop Chromium. Location permission behaviour, WebView
+  `speechSynthesis`, and how the map reads at 60 km/h are unverified until someone drives.
 - **The tunnel outlives the drive, not the day.** A `trycloudflare` hostname is new on
-  every restart, which is why the address is a launch field and not a constant. A named
-  tunnel or a real host retires the box.
+  every restart, which is why the address is asked for at launch rather than stored. A
+  named tunnel or a real host retires the box — and the ask with it.
 - **Background navigation**: a foreground service keeps the process, not the WebView's
   JS. Screen-off needs a native geolocation plugin and native TTS. That is the
   time-boxed spike, and it is the reason the APK exists.

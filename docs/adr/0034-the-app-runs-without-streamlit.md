@@ -70,10 +70,15 @@ cloudflared tunnels". Both decisions collapsed the three open questions:
   instruction. `android/` is now scaffolded, committed, and builds:
   `app-debug.apk`, 4.3 MB, `za.mappymakey.app`, targetSdk 34, minSdk 22.
 - **The API address is asked for, not baked.** A `trycloudflare.com` URL changes every
-  restart, so the app shows one field on launch when nothing is saved, stores it in
-  `localStorage` and reloads. `?setup=1` reopens it. Precedence is
-  `?api=` → saved → `meta[name=mm-api]`, so a build *can* pin one, and the check proves
-  the box works with nothing pinned.
+  restart, so the app shows one field on launch. `?api=` still pins one for the checks,
+  and `?setup=1` forces the box.
+
+  *Revised on the second day of use, from the driver's side:* the first version stored
+  the address in `localStorage` and skipped the question next time, which is wrong for a
+  link that changes every restart — the stored one is usually yesterday's. It now asks
+  **every launch**, keeps the old value only as a pre-fill, checks `/healthz` before it
+  trusts a paste, and offers a one-tap clipboard paste, because doing this in a car
+  should cost a tap rather than sixty characters.
 - **Tiles ride the same tunnel.** `api/server.py` serves `static/tiles/za.pmtiles`
   itself with Range (`206` + `Content-Range`) and answers every payload with a
   root-relative `pmtiles:///tiles/za.pmtiles`; `bridge.js` resolves that against the
@@ -117,6 +122,19 @@ tap closes it), `stop_view.selection_for_stop` is the pure half of `resolve_sele
 (`alternatives_for_stop` is its fetch), and the answer is a whole payload with the
 alternatives in it — one request, because the alternatives are what the tap costs.
 
+
+### An empty payload is not a screen
+
+Reopening the app showed a map with no UI. The cause was `boot()`'s fallback: when
+`/bootstrap` failed it drew an *empty* payload, and the island hides the sheet when there
+is nothing to put in it — so the only chrome left was the Suggestions button and the
+credit dot. Measured in the DOM: `sheetHidden: true`, `display: none`, rect `[0, 0]`. A
+map with nothing on it and no way back.
+
+An unreachable API is now a question, not a state: the launch box returns with the reason
+and nothing is mounted behind it. `apk_check` asserts the whole shape of it — a dead
+address puts the box back, says why, and mounts no map behind it — and the same for a
+call that fails mid-session because the tunnel restarted.
 
 ## Consequence
 
