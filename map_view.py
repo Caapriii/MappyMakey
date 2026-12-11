@@ -116,12 +116,42 @@ _MAP_HTML = """
                                enterkeyhint="next" maxlength="120"
                                placeholder="A town or an address">
                     </label>
-                    <label class="mm-plan__field">
+                    <!-- Stops go between From and To, in the order they are visited.
+                         Rendered by the island, because how many there are is the
+                         driver's business. -->
+                    <div class="mm-plan__vias" data-role="plan-vias"></div>
+                    <!-- One stop row, cloned when "+" is tapped. A template keeps the
+                         markup with the rest of the form instead of building eight
+                         elements in JS, and keeps the labels where they are edited. -->
+                    <template data-role="via-template">
+                        <div class="mm-plan__via" data-role="via">
+                            <button type="button" class="mm-plan__via-handle"
+                                    data-role="via-handle"
+                                    aria-label="Reorder stop">≡</button>
+                            <label class="mm-plan__field">
+                                <span>Stop</span>
+                                <input data-role="via-input" type="text"
+                                       autocomplete="off" enterkeyhint="next"
+                                       maxlength="120"
+                                       placeholder="A town or an address">
+                            </label>
+                            <button type="button" class="mm-plan__via-remove"
+                                    data-role="via-remove"
+                                    aria-label="Remove stop">×</button>
+                        </div>
+                    </template>
+                    <div class="mm-plan__field mm-plan__field--to">
                         <span>To</span>
-                        <input data-role="plan-to" type="text" autocomplete="off"
-                               enterkeyhint="go" maxlength="120"
-                               placeholder="A town or an address">
-                    </label>
+                        <div class="mm-plan__to">
+                            <input data-role="plan-to" type="text" autocomplete="off"
+                                   enterkeyhint="go" maxlength="120"
+                                   aria-label="Destination"
+                                   placeholder="A town or an address">
+                            <button type="button" class="mm-plan__add"
+                                    data-role="plan-add-via" aria-label="Add a stop"
+                                    title="Add a stop">+</button>
+                        </div>
+                    </div>
                 </div>
                 <p class="mm-plan__error" data-role="plan-error" hidden></p>
                 <details class="mm-plan__more" data-role="plan-more">

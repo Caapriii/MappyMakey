@@ -42,9 +42,64 @@ def test_a_well_formed_request_is_taken_as_is():
 def test_without_any_state_the_defaults_are_what_the_app_was_built_with():
     inputs = plan_inputs.stored_inputs({})
     assert inputs.start == ""
+    assert inputs.waypoints == ()
     assert inputs.tank_size == plan_inputs.DEFAULT_TANK_L
     assert inputs.economy_km_per_l == pytest.approx(plan_inputs.DEFAULT_KM_PER_L)
     assert inputs.alternatives_radius == ALT_RADIUS_KM
+
+
+def test_stops_keep_the_order_they_were_entered_in():
+    """Order *is* the meaning: the same three towns reordered are a different trip.
+
+    Nothing here sorts or de-duplicates, and duplicates are allowed because two
+    stops in one town at different places is a real thing to plan.
+    """
+    inputs = plan_inputs.normalise(
+        _request(waypoints=["Bloemfontein", "Colesberg", "Bloemfontein"])
+    )
+    assert inputs.waypoints == ("Bloemfontein", "Colesberg", "Bloemfontein")
+
+
+def test_an_empty_stop_field_is_dropped_rather_than_refused():
+    """A driver who tapped "+" and changed their mind should not have to delete it."""
+    inputs = plan_inputs.normalise(
+        _request(waypoints=["  Bloemfontein  ", "", "   ", None, "Colesberg"])
+    )
+    assert inputs.waypoints == ("Bloemfontein", "Colesberg")
+
+
+def test_stops_are_capped_at_what_the_sheet_offers():
+    inputs = plan_inputs.normalise(
+        _request(waypoints=[f"Stop {index}" for index in range(9)])
+    )
+    assert len(inputs.waypoints) == plan_inputs.MAX_WAYPOINTS
+
+
+def test_a_stop_that_is_not_a_list_falls_back_to_what_was_stored():
+    previous = plan_inputs.normalise(_request(waypoints=["Colesberg"]))
+    inputs = plan_inputs.normalise(_request(waypoints=42), previous)
+    assert inputs.waypoints == ("Colesberg",)
+
+
+def test_a_single_stop_sent_as_a_string_still_works():
+    inputs = plan_inputs.normalise(_request(waypoints="Colesberg"))
+    assert inputs.waypoints == ("Colesberg",)
+
+
+def test_the_sheet_gets_its_stops_back_to_edit():
+    """The echo is what keeps the rows through a rerun after a stop tap."""
+    inputs = plan_inputs.normalise(_request(waypoints=["Bloemfontein", "Colesberg"]))
+    payload = plan_inputs.plan_payload(inputs)
+    assert payload["waypoints"] == ["Bloemfontein", "Colesberg"]
+    assert payload["max_waypoints"] == plan_inputs.MAX_WAYPOINTS
+
+
+def test_a_stored_list_is_coerced_back_into_a_tuple():
+    """Session state hands back what it was given, which is not always a tuple."""
+    stored = plan_inputs.stored_inputs(
+        {plan_inputs.INPUTS_KEY: {"waypoints": ["Colesberg", " "]}}
+    )
+    assert stored.waypoints == ("Colesberg",)
 
 
 @pytest.mark.parametrize(

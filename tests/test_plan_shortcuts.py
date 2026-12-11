@@ -176,3 +176,79 @@ def test_finishing_a_route_that_is_already_finished_does_nothing():
 
 def _fail_if_called(*args, **kwargs):
     raise AssertionError("the router was asked for a route it did not need")
+
+
+# ---------------------------------------------------------------------------
+# Stops between start and destination.
+# ---------------------------------------------------------------------------
+
+PLACES = {
+    "Durban": (-29.85, 31.02),
+    "Pretoria": (-25.75, 28.19),
+    "Airport": (-26.13, 28.24),
+}
+
+
+def test_stops_are_routed_through_in_the_order_they_were_entered():
+    """The router takes them in order, and the route remembers the names.
+
+    A via that arrives in the wrong order is a different road, so this asserts the
+    exact sequence rather than a set.
+    """
+    routed = {}
+
+    def fake_route(start, end, waypoints=(), avoid=None):
+        routed["waypoints"] = list(waypoints)
+        routed["start"], routed["end"] = start, end
+        return {
+            "points": [start, end],
+            "distance_km": 10.0,
+            "duration_h": 0.2,
+            "steps": [],
+            "stops": [],
+        }
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(trip_planning.trip_data, "cached_geocode", PLACES.get)
+        patch.setattr(trip_planning.trip_data, "cached_route", fake_route)
+        route, error = trip_planning.plan_route(
+            start="-26.2041, 28.0473",
+            destination="Durban",
+            waypoints=["Pretoria", "Airport"],
+            tank_size=60,
+            economy_km_per_l=12.0,
+            show_incidents=True,
+            avoid_blocked=True,
+        )
+
+    assert error is None
+    assert routed["waypoints"] == [PLACES["Pretoria"], PLACES["Airport"]]
+    assert route["waypoint_names"] == ["Pretoria", "Airport"]
+    # Each stop keeps the distance along the route at which it is reached, which is
+    # what lets a recalculation keep the ones still ahead.
+    assert [(entry["name"], entry["lat"], entry["lon"]) for entry in route["waypoints"]] == [
+        ("Pretoria", *PLACES["Pretoria"]),
+        ("Airport", *PLACES["Airport"]),
+    ]
+    assert all(entry["km"] >= 0 for entry in route["waypoints"])
+
+
+def test_a_stop_nobody_can_find_is_named_in_the_error():
+    """With five fields, "couldn't find one of those places" is not an answer."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(trip_planning.trip_data, "cached_geocode", PLACES.get)
+        patch.setattr(trip_planning.trip_data, "cached_route", _fail_if_called)
+        route, error = trip_planning.plan_route(
+            start="-26.2041, 28.0473",
+            destination="Durban",
+            waypoints=["Pretoria", "Nowhere"],
+            tank_size=60,
+            economy_km_per_l=12.0,
+            show_incidents=True,
+            avoid_blocked=True,
+        )
+
+    assert route is None
+    assert "stop 2" in error
+    assert "Nowhere" in error
+

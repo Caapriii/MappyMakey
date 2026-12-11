@@ -239,7 +239,20 @@ def recalc_from_position(
     over, so a recalculation cannot quietly undo an avoidance already made.
     """
     remaining = stops_ahead(route.get("stops"), current_km, margin_km)
-    waypoints = [(stop["lat"], stop["lon"]) for stop in remaining]
+    # The driver's own stops count as well: a recalculation that quietly drops the
+    # stop they asked for is not the same trip. Both kinds are merged by distance
+    # along the route, so a fuel stop and a stop of the driver's own come out in the
+    # order they are actually reached.
+    ahead = [(float(stop["km"]), stop["lat"], stop["lon"]) for stop in remaining]
+    for entry in route.get("waypoints") or ():
+        try:
+            at = float(entry["km"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if at > current_km + margin_km:
+            ahead.append((at, entry["lat"], entry["lon"]))
+    ahead.sort()
+    waypoints = [(lat, lon) for _km, lat, lon in ahead]
     refreshed = route_fn(
         position,
         route["end"],
@@ -259,6 +272,10 @@ def recalc_from_position(
         "fuel_corridor_incomplete",
         "fuel_plan_unverified",
         "avoid_polygons",
+        # The stops the driver asked for survive a detour, and a second detour after
+        # that still knows about them.
+        "waypoints",
+        "waypoint_names",
     ):
         if field in route:
             refreshed[field] = route[field]

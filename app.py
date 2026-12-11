@@ -101,6 +101,7 @@ def _handle_plan_request(map_result):
     error = plan_trip(
         start=inputs.start,
         destination=inputs.destination,
+        waypoints=inputs.waypoints,
         tank_size=inputs.tank_size,
         economy_km_per_l=inputs.economy_km_per_l,
         show_incidents=inputs.show_incidents,

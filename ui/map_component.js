@@ -242,6 +242,8 @@ export default function (component) {
     planTank: root.querySelector('[data-role="plan-tank"]'),
     planEconomy: root.querySelector('[data-role="plan-economy"]'),
     planEconomyLabel: root.querySelector('[data-role="plan-economy-label"]'),
+    planVias: root.querySelector('[data-role="plan-vias"]'),
+    planAddVia: root.querySelector('[data-role="plan-add-via"]'),
     planUnit: root.querySelector('[data-role="plan-unit"]'),
     planRadius: root.querySelector('[data-role="plan-radius"]'),
     planIncidents: root.querySelector('[data-role="plan-incidents"]'),
@@ -635,6 +637,25 @@ export default function (component) {
       }
       if (ui.planUnit) {
         ui.planUnit.addEventListener("click", () => toggleEconomyUnit(instance, ui));
+      }
+
+      // The stop rows. "+" adds one, each row removes itself, and typing in one
+      // counts as editing the form just like typing in To (so a rerun cannot
+      // overwrite a half-typed stop). Reordering lives in map_sheet.
+      if (ui.planAddVia) {
+        ui.planAddVia.addEventListener("click", () => addVia(instance, ui));
+      }
+      if (ui.planVias) {
+        ui.planVias.addEventListener("input", (event) => {
+          if (event.target.closest('[data-role="via-input"]')) {
+            instance.planDirty = true;
+          }
+        });
+        ui.planVias.addEventListener("click", (event) => {
+          const remove = event.target.closest('[data-role="via-remove"]');
+          if (remove) removeVia(instance, ui, remove.closest('[data-role="via"]'));
+        });
+        installViaReorder(instance, ui);
       }
     }
 

@@ -45,6 +45,7 @@ unchecked against reality.
 | [0032](0032-bubbles-become-icons.md) | Markers are glyphs on coloured bubbles; ink derived from the fill |
 | [0033](0033-the-apk-path-and-the-stub.md) | The APK path: the HTTP stub proves the seam; session state split out of planning |
 | [0034](0034-the-app-runs-without-streamlit.md) | The app runs without Streamlit: API + bridge + a real plan/drive check |
+| [0035](0035-stops-between-start-and-destination.md) | Stops between start and destination: a list the route follows in order, dragged into place, and kept through a detour |
 
 ## Navigation correctness
 

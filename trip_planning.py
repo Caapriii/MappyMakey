@@ -266,6 +266,7 @@ def plan_route(
     *,
     start,
     destination,
+    waypoints=(),
     tank_size,
     economy_km_per_l,
     show_incidents,
@@ -289,6 +290,7 @@ def plan_route(
             economy_km_per_l,
             show_incidents,
             avoid_blocked,
+            waypoints=tuple(waypoints or ()),
             stop_after_route=True,
         )
     except PlanRejected as error:
@@ -304,6 +306,7 @@ def plan_trip(
     *,
     start,
     destination,
+    waypoints=(),
     tank_size,
     economy_km_per_l,
     show_incidents,
@@ -319,6 +322,7 @@ def plan_trip(
     planned, error = plan_route(
         start=start,
         destination=destination,
+        waypoints=waypoints,
         tank_size=tank_size,
         economy_km_per_l=economy_km_per_l,
         show_incidents=show_incidents,
@@ -378,6 +382,7 @@ def _planned_route(
     show_incidents,
     avoid_blocked,
     timings=None,
+    waypoints=(),
     stop_after_route=False,
 ):
     """Geocode, route, attach traffic, then fuel.
@@ -399,13 +404,41 @@ def _planned_route(
         # as happily as a name.
         a = geo.parse_coords(start) or trip_data.cached_geocode(start)
         b = geo.parse_coords(destination) or trip_data.cached_geocode(destination)
+        # The stops between them, in the order they were entered. Named in the error
+        # because "couldn't find one of those places" is useless with five fields.
+        via = []
+        for position, place in enumerate(waypoints, start=1):
+            point = geo.parse_coords(place) or trip_data.cached_geocode(place)
+            if point is None:
+                raise PlanRejected(
+                    f"Couldn't find stop {position} ({place}). Try a simpler name."
+                )
+            via.append(point)
     if a is None or b is None:
         raise PlanRejected("Couldn't find one of those places. Try a simpler name.")
 
     with phase("route"):
-        route = trip_data.cached_route(a, b)
+        route = trip_data.cached_route(a, b, waypoints=via)
     route["start"] = a
     route["end"] = b
+    # The stops the driver asked for, with the distance along the route at which each
+    # sits: a recalculation keeps the ones not yet reached, and the sheet's rows are
+    # rebuilt from the names.
+    named = []
+    if via:
+        cumulative = geo.cumulative_km(route["points"])
+        for place, point in zip(waypoints, via):
+            km, _offset = geo.nearest_route_position(point, route["points"], cumulative)
+            named.append(
+                {
+                    "name": str(place),
+                    "lat": point[0],
+                    "lon": point[1],
+                    "km": round(km, 1),
+                }
+            )
+    route["waypoints"] = named
+    route["waypoint_names"] = [entry["name"] for entry in named]
     route["tank_size"] = tank_size
     route["economy"] = economy_km_per_l
     route["fuel_corridor_incomplete"] = False

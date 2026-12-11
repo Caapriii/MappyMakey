@@ -3,9 +3,10 @@
 The APK builds here. `android/app/build/outputs/apk/debug/app-debug.apk` (4.3 MB,
 `za.mappymakey.app`, targetSdk 34, minSdk 22) is assembled from the same bundle the
 Streamlit page renders, and `tools/apk_check.py` drives that bundle against the real
-API: 26/26 (mount, plan, token, sheet, the fuel half of the plan, a stop tap and its
-alternatives, drive, device fix, and every launch-box path: asking, aborting, pasting,
-a dead address and a wrong one).
+API: 34/34 (mount, plan, token, sheet, the fuel half of the plan, adding a stop and
+planning through it, dragging two stops into order, a stop tap and its alternatives,
+drive, device fix, and every launch-box path: asking, aborting, pasting, a dead address
+and a wrong one).
 
 It has been installed and opened on a phone. Driving with it is untested — location
 permission behaviour, WebView `speechSynthesis` and readability at speed are still
@@ -82,7 +83,19 @@ what "reopening the app shows only the map" was.
 the box. A LAN address (`http://192.168.1.153:8912`) works too: `allowMixedContent` and
 `usesCleartextTraffic` are on for that, and a release build should tighten both.
 
-## Tiles ride the same tunnel
+## The route it plans
+
+From, a list of stops, and To. Stops go in the order they are visited — "+" on the
+destination adds one, holding a row wiggles the list and lets it be dragged — and the
+route follows that order, including through a recalculation. Up to five; each one is a
+geocode, and the error names the stop that could not be found (`docs/adr/0035`).
+
+Autocomplete for the destination fields is **not** built yet. The provider interface has
+`suggest()`, but it is a no-op on ORS, which is the default places provider — so the
+dropdown would silently never appear. Wiring it means choosing a provider that bills per
+keystroke, plus a debounce and a cache; that is a decision, not a line of code.
+
+
 
 A webview cannot fetch Streamlit's `/app/static/tiles/`. Rather than push 232 MB at a
 phone, the API serves the extract itself with Range support

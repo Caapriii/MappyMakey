@@ -635,3 +635,19 @@ export function stackPoints(points, radiusPx = 16) {
   return groups;
 }
 
+// Move one item to a new position, without mutating the input.
+//
+// The reorder case this exists for is the driver's stop list, where order is the
+// whole meaning: moving the third stop above the first is a different trip, and it
+// has to come out of the drag identically to how it went in. `to` is the index the
+// item ends up at *after* removal, which is what a drop between two rows means.
+export function moveItem(items, from, to) {
+  const list = [...items];
+  if (from < 0 || from >= list.length) return list;
+  const target = Math.max(0, Math.min(list.length - 1, Math.trunc(to)));
+  if (target === from) return list;
+  const [moved] = list.splice(from, 1);
+  list.splice(target, 0, moved);
+  return list;
+}
+

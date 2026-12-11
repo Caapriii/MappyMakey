@@ -24,6 +24,7 @@ import {
   haversineKm,
   incidentLineCollection,
   inkOn,
+  moveItem,
   nearestIndex,
   nextPointAhead,
   nextTurn,
@@ -698,4 +699,41 @@ test("a dense feed groups in one pass, and keeps every incident", () => {
   assert.equal(groups.flat().length, points.length);
   assert.equal(groups.length, 400);
   assert.ok(groups.every((group) => group.length === 4));
+});
+
+// Reordering the stop list is the one place where a wrong index changes the trip
+// rather than the layout: the third stop dragged above the first is a different
+// road. These are the cases the drag can produce.
+test("a stop moves down and lands where it was dropped", () => {
+  assert.deepEqual(moveItem(["a", "b", "c"], 0, 2), ["b", "c", "a"]);
+});
+
+test("a stop moves up and lands where it was dropped", () => {
+  assert.deepEqual(moveItem(["a", "b", "c"], 2, 0), ["c", "a", "b"]);
+});
+
+test("moving one step is the swap it looks like", () => {
+  assert.deepEqual(moveItem(["a", "b", "c"], 1, 2), ["a", "c", "b"]);
+});
+
+test("a drag that goes nowhere changes nothing", () => {
+  assert.deepEqual(moveItem(["a", "b", "c"], 1, 1), ["a", "b", "c"]);
+});
+
+test("the input list is not mutated", () => {
+  const original = ["a", "b", "c"];
+  moveItem(original, 0, 2);
+  assert.deepEqual(original, ["a", "b", "c"]);
+});
+
+test("an index off either end is clamped, not dropped", () => {
+  // A finger that leaves the list still ends a drag: the item must survive it.
+  assert.deepEqual(moveItem(["a", "b", "c"], 0, 99), ["b", "c", "a"]);
+  assert.deepEqual(moveItem(["a", "b", "c"], 2, -5), ["c", "a", "b"]);
+  assert.deepEqual(moveItem(["a", "b"], 7, 0), ["a", "b"]);
+});
+
+test("an empty or single stop list survives a drag", () => {
+  assert.deepEqual(moveItem([], 0, 1), []);
+  assert.deepEqual(moveItem(["only"], 0, 3), ["only"]);
 });

@@ -176,3 +176,36 @@ def test_recalc_does_not_mutate_the_route_it_replaces():
         EARLY_STOP["km"],
         LATE_STOP["km"],
     ]
+
+
+def test_a_detour_keeps_the_stops_the_driver_asked_for():
+    """A recalculation that dropped the stop they typed is a different trip.
+
+    Both kinds of stop are merged by distance along the route, so a fuel stop and a
+    stop of the driver's own come out in the order they are actually reached — not
+    all the fuel stops first, which is what a concatenated list would do.
+    """
+    route = _route()
+    route["waypoints"] = [
+        {"name": "Passed", "lat": -25.1, "lon": 28.0, "km": 11.0},
+        {"name": "Mine", "lat": -25.45, "lon": 28.0, "km": 50.0},
+    ]
+    route["waypoint_names"] = ["Passed", "Mine"]
+    calls = []
+
+    def route_fn(start, end, waypoints, avoid):
+        calls.append(list(waypoints))
+        return {
+            "points": [start, end],
+            "distance_km": 1.0,
+            "duration_h": 0.1,
+            "steps": [],
+        }
+
+    refreshed = recalc_from_position(route, (-25.3, 28.0), 33.0, route_fn)
+
+    # The passed stop is gone; the driver's own at km 50 comes before the fuel stop at
+    # km 66.79, because that is the order they are reached.
+    assert calls == [[(-25.45, 28.0), (LATE_STOP["lat"], LATE_STOP["lon"])]]
+    assert refreshed["waypoint_names"] == ["Passed", "Mine"]
+    assert refreshed["waypoints"] == route["waypoints"]

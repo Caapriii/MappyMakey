@@ -214,6 +214,7 @@ function fillPlanFields(instance, ui, plan) {
   if (!plan || instance.planDirty) return;
   paintPlanStart(instance, ui, plan.start);
   if (ui.planTo) ui.planTo.value = plan.destination || "";
+  renderVias(instance, ui, plan.waypoints);
   if (ui.planTank) {
     const [low, high] = (plan.limits && plan.limits.tank) || [10, 200];
     ui.planTank.min = low;
@@ -333,6 +334,213 @@ function drawPlan(instance, ui, plan) {
   if (ui.planGo) ui.planGo.dataset.busy = instance.planPending ? "true" : "false";
 }
 
+// ---------------------------------------------------------------------------
+// The stops between From and To.
+//
+// Each row is a text field with a handle and a remove button, and the list is
+// ordered because order *is* the meaning: Johannesburg → Bloemfontein → Durban is a
+// different trip from Johannesburg → Durban → Bloemfontein. The "+" sits on the
+// destination field, where a driver looks when they want to go somewhere else first.
+// ---------------------------------------------------------------------------
+
+// Mirrors plan_inputs.MAX_WAYPOINTS: the browser is advice, Python is enforcement.
+const MAX_VIAS = 5;
+const VIA_LONG_PRESS_MS = 450;
+// A finger that has moved further than this is scrolling the sheet, not holding.
+const VIA_DRAG_SLOP_PX = 6;
+
+function viaRows(ui) {
+  if (!ui.planVias) return [];
+  return [...ui.planVias.querySelectorAll('[data-role="via"]')];
+}
+
+// A row comes from the form's own template, cloned — so the labels live in the
+// markup with everything else, and the island cannot invent a control the app's
+// stylesheet has never seen. Scoped from the container, not `document`: the island
+// runs in a shadow root under Streamlit.
+function createViaRow(ui) {
+  const template =
+    ui.planVias &&
+    ui.planVias.parentElement.querySelector('template[data-role="via-template"]');
+  if (!template || !template.content) return null;
+  return template.content.firstElementChild.cloneNode(true);
+}
+
+// The number is the only thing that says which stop is which, so it is rewritten
+// after every structural change rather than stored on the row.
+function relabelVias(ui) {
+  viaRows(ui).forEach((row, index) => {
+    const span = row.querySelector("span");
+    if (span) span.textContent = `Stop ${index + 1}`;
+    const input = row.querySelector('[data-role="via-input"]');
+    if (input) input.setAttribute("aria-label", `Stop ${index + 1}`);
+  });
+}
+
+function readVias(ui) {
+  return viaRows(ui)
+    .map((row) => {
+      const input = row.querySelector('[data-role="via-input"]');
+      return input ? input.value.trim() : "";
+    })
+    .filter(Boolean);
+}
+
+// Rebuilt from the payload only when the list actually differs: a rerun after a
+// stop tap must not redraw a list the driver is halfway through typing into.
+function renderVias(instance, ui, names) {
+  if (!ui.planVias) return;
+  const wanted = (names || []).map(String).slice(0, MAX_VIAS);
+  const signature = JSON.stringify(wanted);
+  if (instance.viaSignature === signature) return;
+  instance.viaSignature = signature;
+  ui.planVias.replaceChildren();
+  for (const name of wanted) {
+    const row = createViaRow(ui);
+    if (!row) return;
+    const input = row.querySelector('[data-role="via-input"]');
+    if (input) input.value = name;
+    ui.planVias.append(row);
+  }
+  relabelVias(ui);
+}
+
+function addVia(instance, ui) {
+  if (!ui.planVias) return;
+  const rows = viaRows(ui);
+  if (rows.length >= MAX_VIAS) {
+    if (ui.planError) {
+      ui.planError.textContent = `Up to ${MAX_VIAS} stops.`;
+      ui.planError.hidden = false;
+    }
+    return;
+  }
+  if (ui.planError) ui.planError.hidden = true;
+  const row = createViaRow(ui);
+  if (!row) return;
+  ui.planVias.append(row);
+  relabelVias(ui);
+  instance.planDirty = true;
+  instance.viaSignature = null;
+  const input = row.querySelector('[data-role="via-input"]');
+  if (input) input.focus();
+}
+
+function removeVia(instance, ui, row) {
+  if (!row) return;
+  const index = viaRows(ui).indexOf(row);
+  row.remove();
+  relabelVias(ui);
+  instance.planDirty = true;
+  instance.viaSignature = null;
+  // Focus goes to a neighbour, not the body: deleting a row should leave the
+  // keyboard up where the driver was working.
+  const left = viaRows(ui);
+  const next = left[Math.min(index, left.length - 1)];
+  const target = next ? next.querySelector('[data-role="via-input"]') : ui.planTo;
+  if (target) target.focus();
+}
+
+// Drag by the row's own box: whichever row is under the finger decides where the
+// dragged one goes. The DOM is reordered as the finger moves rather than a ghost
+// being animated, so what is on screen during the drag is what gets read at the end.
+//
+// Two ways in: the handle (immediate, for a pointer device) and holding the row for
+// 450 ms (the touch affordance the request asked for — wiggle, then drag).
+function installViaReorder(instance, ui) {
+  const container = ui.planVias;
+  if (!container || container.dataset.wired === "true") return;
+  container.dataset.wired = "true";
+
+  let drag = null;
+  let press = null;
+  let pressTimer = null;
+
+  const rowUnder = (y) =>
+    viaRows(ui).find((row) => {
+      const box = row.getBoundingClientRect();
+      return y >= box.top && y <= box.bottom;
+    });
+
+  const startDrag = (row, pointerId) => {
+    drag = { row, pointerId };
+    container.classList.add("is-wiggle");
+    row.classList.add("is-dragging");
+    instance.planDirty = true;
+    instance.viaSignature = null;
+  };
+
+  const endDrag = () => {
+    if (drag && drag.row) drag.row.classList.remove("is-dragging");
+    container.classList.remove("is-wiggle");
+    drag = null;
+  };
+
+  const cancelPress = () => {
+    if (pressTimer != null) {
+      window.clearTimeout(pressTimer);
+      pressTimer = null;
+    }
+    press = null;
+  };
+
+  container.addEventListener("pointerdown", (event) => {
+    const row = event.target.closest('[data-role="via"]');
+    if (!row) return;
+    if (event.target.closest('[data-role="via-remove"]')) return;
+    if (event.target.closest('[data-role="via-handle"]')) {
+      event.preventDefault();
+      container.setPointerCapture?.(event.pointerId);
+      startDrag(row, event.pointerId);
+      return;
+    }
+    cancelPress();
+    press = { x: event.clientX, y: event.clientY, row, pointerId: event.pointerId };
+    pressTimer = window.setTimeout(() => {
+      pressTimer = null;
+      const held = press;
+      if (!held) return;
+      container.setPointerCapture?.(held.pointerId);
+      startDrag(held.row, held.pointerId);
+    }, VIA_LONG_PRESS_MS);
+  });
+
+  container.addEventListener("pointermove", (event) => {
+    if (press && !drag) {
+      const moved = Math.hypot(event.clientX - press.x, event.clientY - press.y);
+      // A finger moving this far is scrolling the sheet, not holding a row.
+      if (moved > VIA_DRAG_SLOP_PX) cancelPress();
+      return;
+    }
+    if (!drag) return;
+    event.preventDefault();
+    const over = rowUnder(event.clientY);
+    if (!over || over === drag.row) return;
+    const rows = viaRows(ui);
+    const from = rows.indexOf(drag.row);
+    const to = rows.indexOf(over);
+    if (from < 0 || to < 0) return;
+    // Before the row above, after the row below: the list follows the finger
+    // instead of jumping a row and fighting it back.
+    if (from < to) over.after(drag.row);
+    else over.before(drag.row);
+    relabelVias(ui);
+    instance.planDirty = true;
+    instance.viaSignature = null;
+  });
+
+  const finish = () => {
+    cancelPress();
+    endDrag();
+  };
+  container.addEventListener("pointerup", finish);
+  container.addEventListener("pointercancel", finish);
+  // A pointer released outside the rows still has to end the drag, or the sheet
+  // stays wiggling under a finger that has gone elsewhere.
+  window.addEventListener("pointerup", finish);
+  window.addEventListener("pointercancel", finish);
+}
+
 function planRequest(instance, ui) {
   const text = (element) => (element ? element.value.trim() : "");
   const number = (element) => (element ? Number(element.value) : NaN);
@@ -368,6 +576,9 @@ function planRequest(instance, ui) {
       seq: instance.planSeq,
       start: start,
       destination: destination,
+      // In the order they are on screen: the list is the meaning, so it is read
+      // top to bottom after any drag rather than kept alongside.
+      waypoints: readVias(ui),
       tank: number(ui.planTank),
       economy: number(ui.planEconomy),
       // Whatever the field is showing; Python converts it back to km/L.

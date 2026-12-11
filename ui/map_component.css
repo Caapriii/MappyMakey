@@ -630,6 +630,12 @@
   .mm-me__arrow {
     transition: none;
   }
+
+  /* The list can still be reordered; it just says so by lifting the dragged row
+     instead of wobbling the rest of them. */
+  .mm-plan__vias.is-wiggle .mm-plan__via {
+    animation: none;
+  }
 }
 
 /* The bottom panel (ADR 0013, phase 2; fixed rather than draggable since phase 4).
@@ -840,6 +846,114 @@
 .mm-plan__field select option {
   background: var(--mm-surface-solid);
   color: var(--mm-text);
+}
+
+/* Destination plus the "+" that adds a stop before it. The button sits inside the
+   field box rather than beside it, so the row still reads as one control. */
+.mm-plan__to {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: stretch;
+  min-width: 0;
+  gap: 0.25rem;
+}
+
+.mm-plan__add {
+  flex: 0 0 auto;
+  width: 44px;
+  min-height: 44px;
+  margin-right: -0.5rem;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--mm-accent);
+  font-size: 1.5rem;
+  line-height: 1;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mm-plan__add:active {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* The stops, between From and To. Empty until there is one, so the pane is not
+   taller for a driver who never adds one. */
+.mm-plan__vias {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.mm-plan__vias:empty {
+  display: none;
+}
+
+.mm-plan__via {
+  display: flex;
+  align-items: stretch;
+  gap: 0.25rem;
+}
+
+.mm-plan__via .mm-plan__field {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Held still the number is what identifies the stop; kept narrow so the field
+   gets the room. */
+.mm-plan__via .mm-plan__field > span {
+  min-width: 3.4rem;
+}
+
+.mm-plan__via-handle,
+.mm-plan__via-remove {
+  flex: 0 0 auto;
+  width: 44px;
+  min-height: 44px;
+  border: 0;
+  background: none;
+  color: var(--mm-text-dim);
+  font-size: 1.15rem;
+  line-height: 1;
+  cursor: pointer;
+  /* The handle is the drag affordance: without this the browser scrolls the
+     sheet instead of handing the gesture to the list. */
+  touch-action: none;
+}
+
+.mm-plan__via-handle:active,
+.mm-plan__via-remove:active {
+  color: var(--mm-text);
+}
+
+/* The old-iOS affordance: the list wobbles while it can be reordered, which is
+   the only sign that holding a row did something. Each row is offset in time so
+   the wobble reads as a list rather than a page. */
+.mm-plan__vias.is-wiggle .mm-plan__via {
+  animation: mm-via-wiggle 0.26s ease-in-out infinite alternate;
+}
+
+.mm-plan__vias.is-wiggle .mm-plan__via:nth-child(even) {
+  animation-delay: -0.13s;
+}
+
+/* The row being dragged is lifted, not wobbling: it is following a finger. */
+.mm-plan__vias.is-wiggle .mm-plan__via.is-dragging {
+  animation: none;
+  transform: none;
+  z-index: 1;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  border-radius: var(--mm-radius);
+}
+
+@keyframes mm-via-wiggle {
+  from {
+    transform: rotate(-0.7deg);
+  }
+  to {
+    transform: rotate(0.7deg);
+  }
 }
 
 .mm-plan__go {

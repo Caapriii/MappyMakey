@@ -156,6 +156,131 @@ def run(executable=None):
             check("the second phase delivers fuel stops", stops_arrived, True)
             print(f"   stops: {trip['stops']}")
 
+            # ---- Stops between start and destination ------------------------------
+            # "Harrismith" and "Estcourt" both sit on the N3 between Johannesburg and
+            # Durban, so a route through them is a route that visibly detours by
+            # nothing — and the assertion is geometric, not "the server said yes".
+            HARRISMITH = (-28.2727, 29.1299)
+
+            def open_editor():
+                """Back to the form, when a planned trip has left the sheet showing the trip.
+
+                Idempotent: in plan mode the Edit button is inside the trip header, which
+                is hidden, so clicking it then is a click on nothing.
+                """
+                if page.locator('[data-role="plan-pane"]:not([hidden])').count():
+                    return
+                page.click('[data-role="edit"]')
+                page.wait_for_selector('[data-role="plan-pane"]:not([hidden])')
+
+            open_editor()
+            page.click('[data-role="plan-add-via"]')
+            rows = page.locator('[data-role="via"]')
+            check("the + adds a stop row", rows.count(), 1)
+            page.locator('[data-role="via-input"]').first.fill("Harrismith")
+            page.click('[data-role="plan-go"]')
+            page.wait_for_selector('[data-role="sheet"][data-mode="trip"]')
+            page.wait_for_function(
+                # The echo is the proof the server took the stop: the payload's plan
+                # pane is rebuilt from validated inputs, not from the request.
+                "() => { const i = document.querySelector('.mm-map').__mmInstance;"
+                " const plan = (i && i.payload && i.payload.plan) || {};"
+                " return Boolean(plan.waypoints && plan.waypoints.length); }",
+                timeout=180000,
+            )
+
+            def route_state():
+                return page.evaluate(
+                    """() => {
+                      const island = document.querySelector(".mm-map").__mmInstance;
+                      const data = island.payload || {};
+                      return {
+                        waypoints: (data.plan || {}).waypoints || [],
+                        rows: [...document.querySelectorAll('[data-role="via-input"]')]
+                          .map((input) => input.value),
+                        coordinates: (island.coordinates || []).length,
+                        line: ((data.line || {}).geometry || {}).coordinates || [],
+                      };
+                    }"""
+                )
+
+            with_stop = route_state()
+            check("the stop survives the round trip", with_stop["waypoints"], ["Harrismith"])
+            check("and its row is still there", with_stop["rows"], ["Harrismith"])
+
+            def nearest_km(line, point):
+                """Closest approach of the route to a point, in km (haversine)."""
+                import math
+
+                def km(a, b):
+                    lat1, lon1, lat2, lon2 = map(math.radians, (a[0], a[1], b[0], b[1]))
+                    h = (
+                        math.sin((lat2 - lat1) / 2) ** 2
+                        + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
+                    )
+                    return 2 * 6371 * math.asin(math.sqrt(h))
+
+                return min(
+                    (km((lon, lat), (point[1], point[0])) for lon, lat in line),
+                    default=float("inf"),
+                )
+
+            approach = nearest_km(with_stop["line"], HARRISMITH)
+            check("the route goes through the stop", approach < 20, True)
+            print(f"   closest approach to the stop: {approach:.1f} km")
+
+            # Removing a stop is one tap on its row, and the next plan is direct again.
+            open_editor()
+            page.click('[data-role="via-remove"]')
+            check("× removes the row", page.locator('[data-role="via"]').count(), 0)
+
+            # Two stops, dragged into each other: order is the meaning, so the payload
+            # has to come back in the order the rows are in, not the order typed.
+            open_editor()
+            page.click('[data-role="plan-add-via"]')
+            page.click('[data-role="plan-add-via"]')
+            inputs = page.locator('[data-role="via-input"]')
+            inputs.nth(0).fill("Harrismith")
+            inputs.nth(1).fill("Estcourt")
+            page.wait_for_timeout(200)
+            handles = page.locator('[data-role="via-handle"]')
+            first_box = handles.nth(0).bounding_box()
+            second_box = handles.nth(1).bounding_box()
+            page.mouse.move(first_box["x"] + 20, first_box["y"] + 20)
+            page.mouse.down()
+            page.mouse.move(second_box["x"] + 20, second_box["y"] + 30, steps=10)
+            page.mouse.up()
+            page.wait_for_timeout(200)
+            dragged = route_state()["rows"]
+            check("dragging a stop swaps the order", dragged, ["Estcourt", "Harrismith"])
+            check(
+                "and the wiggle is only while dragging",
+                page.locator('[data-role="plan-vias"].is-wiggle').count(),
+                0,
+            )
+
+            page.click('[data-role="plan-go"]')
+            page.wait_for_selector('[data-role="sheet"][data-mode="trip"]')
+            page.wait_for_function(
+                "() => { const i = document.querySelector('.mm-map').__mmInstance;"
+                " return Boolean(i && i.payload && (i.payload.plan || {}).waypoints"
+                "   && i.payload.plan.waypoints.length === 2); }",
+                timeout=180000,
+            )
+            check(
+                "the plan is sent in the order on screen",
+                route_state()["waypoints"],
+                ["Estcourt", "Harrismith"],
+            )
+
+            # The fuel half of *this* plan, before anything taps a fuel dot: the road
+            # arrives first and the stops follow a moment later (ADR 0019).
+            page.wait_for_function(
+                "() => { const i = document.querySelector('.mm-map').__mmInstance;"
+                " return Boolean(i && i.payload && (i.payload.stops || []).length); }",
+                timeout=180000,
+            )
+
             # A tap on a fuel stop: the island posts it, the API resolves the stop and
             # its alternatives, and answers with a payload. This was a no-op in the
             # first APK build. The dot can sit under the sheet at this viewport, and

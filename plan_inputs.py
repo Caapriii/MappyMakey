@@ -26,6 +26,11 @@ DEFAULT_TANK_L = 60
 MIN_TANK_L = 10
 MAX_TANK_L = 200
 
+# Stops between the start and the destination. Five is where the sheet stops being a
+# list and starts being a spreadsheet, and every one of them is a geocode.
+MAX_WAYPOINTS = 5
+WAYPOINT_CHARS = 120
+
 # Session keys. Named so the payload and the trigger cannot drift apart.
 INPUTS_KEY = "plan-inputs"
 REQUEST_KEY = "plan-request"
@@ -35,6 +40,7 @@ ERROR_KEY = "plan-error"
 DEFAULTS = {
     "start": "",
     "destination": "",
+    "waypoints": (),
     "tank_size": DEFAULT_TANK_L,
     "economy_km_per_l": DEFAULT_KM_PER_L,
     "alternatives_radius": ALT_RADIUS_KM,
@@ -49,13 +55,17 @@ class PlanInputs(NamedTuple):
 
     start: str
     destination: str
-    tank_size: int
+    # Between the start and the destination, in the order they are visited: the same
+    # three towns in a different order are a different trip, so this is never sorted
+    # or de-duplicated.
+    waypoints: tuple = ()
+    tank_size: int = DEFAULT_TANK_L
     # Canonical, km/L, unrounded: the fuel planner and the payload's litres maths
     # only ever want this. `economy_unit` is how the sheet displays it.
-    economy_km_per_l: float
-    alternatives_radius: float
-    show_incidents: bool
-    avoid_blocked: bool
+    economy_km_per_l: float = DEFAULT_KM_PER_L
+    alternatives_radius: float = ALT_RADIUS_KM
+    show_incidents: bool = True
+    avoid_blocked: bool = True
     economy_unit: str = "km/L"
 
 
@@ -109,6 +119,31 @@ def _as_mapping(value):
     return dict(value or DEFAULTS)
 
 
+def waypoint_list(value, fallback=()):
+    """The stops between start and destination, as the sheet sent them.
+
+    Order *is* the meaning: Johannesburg → Bloemfontein → Durban is not the same trip
+    as Johannesburg → Durban → Bloemfontein, so nothing here sorts or de-duplicates.
+    Empty fields are dropped rather than rejected — a driver who tapped "+" and then
+    changed their mind should not have to delete the row to plan.
+    """
+    if value is None:
+        return tuple(fallback or ())
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, (list, tuple)):
+        return tuple(fallback or ())
+    cleaned = []
+    for item in value:
+        text = str(item if item is not None else "")[:WAYPOINT_CHARS].strip()
+        if not text:
+            continue
+        cleaned.append(text)
+        if len(cleaned) >= MAX_WAYPOINTS:
+            break
+    return tuple(cleaned)
+
+
 def normalise(request, previous=None):
     """A trigger payload (or stored inputs) as validated PlanInputs."""
     base = _as_mapping(previous)
@@ -132,6 +167,10 @@ def normalise(request, previous=None):
         # Long place names are accepted; unbounded strings are not.
         start=str(start if start is not None else "")[:120].strip(),
         destination=str(destination if destination is not None else "")[:120].strip(),
+        waypoints=waypoint_list(
+            request.get("waypoints", base.get("waypoints")),
+            fallback=base.get("waypoints") or (),
+        ),
         tank_size=int(round(_clamp(request.get("tank", base["tank_size"]), MIN_TANK_L, MAX_TANK_L, DEFAULT_TANK_L))),
         economy_km_per_l=economy_to_km_per_l(economy, unit),
         alternatives_radius=radius_choice(request.get("radius", base["alternatives_radius"])),
@@ -153,7 +192,11 @@ def stored_inputs(state):
     if isinstance(stored, PlanInputs):
         return stored
     if isinstance(stored, dict) and stored:
-        return PlanInputs(**{key: stored.get(key, DEFAULTS[key]) for key in DEFAULTS})
+        values = {key: stored.get(key, DEFAULTS[key]) for key in DEFAULTS}
+        # A dict that came back out of session state has been through JSON-shaped
+        # territory once, so the list is re-coerced rather than trusted.
+        values["waypoints"] = waypoint_list(values["waypoints"])
+        return PlanInputs(**values)
     return PlanInputs(**DEFAULTS)
 
 
@@ -173,6 +216,10 @@ def plan_payload(inputs, error=None):
     return {
         "start": inputs.start,
         "destination": inputs.destination,
+        # Echoed so the sheet's rows survive a rerun: a rerun after a stop tap must
+        # not empty the driver's list of stops mid-edit.
+        "waypoints": list(inputs.waypoints),
+        "max_waypoints": MAX_WAYPOINTS,
         "tank": inputs.tank_size,
         "economy": round(shown, 1),
         "unit": unit,
