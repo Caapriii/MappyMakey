@@ -46,6 +46,7 @@ unchecked against reality.
 | [0033](0033-the-apk-path-and-the-stub.md) | The APK path: the HTTP stub proves the seam; session state split out of planning |
 | [0034](0034-the-app-runs-without-streamlit.md) | The app runs without Streamlit: API + bridge + a real plan/drive check |
 | [0035](0035-stops-between-start-and-destination.md) | Stops between start and destination: a list the route follows in order, dragged into place, and kept through a detour |
+| [0036](0036-autocomplete-and-who-pays.md) | Autocomplete that asks once, three seconds after the driver stops typing — Geoapify, because ORS's suggest is a deliberate no-op |
 
 ## Navigation correctness
 

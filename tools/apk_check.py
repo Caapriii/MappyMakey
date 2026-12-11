@@ -174,6 +174,28 @@ def run(executable=None):
                 page.wait_for_selector('[data-role="plan-pane"]:not([hidden])')
 
             open_editor()
+
+            # Autocomplete: type three letters, stop, and the island asks once — then
+            # the answer arrives through the payload like everything else.
+            page.fill('[data-role="plan-to"]', "durb")
+            page.wait_for_selector(
+                '[data-role="plan-suggestions"]:not([hidden])', timeout=45000
+            )
+            suggestion_count = page.locator(".mm-plan__suggestion").count()
+            check("typing a place offers suggestions", suggestion_count > 0, True)
+            first_suggestion = page.locator(".mm-plan__suggestion").first.inner_text()
+            page.locator(".mm-plan__suggestion").first.click()
+            picked = page.evaluate(
+                """() => ({
+                  value: (document.querySelector('[data-role="plan-to"]') || {}).value || "",
+                  open: !document.querySelector('[data-role="plan-suggestions"]').hidden,
+                })"""
+            )
+            check("tapping one fills the field", picked["value"], first_suggestion.strip())
+            check("and closes the list", picked["open"], False)
+            # Back to the town the rest of this check plans to.
+            page.fill('[data-role="plan-to"]', DESTINATION)
+
             page.click('[data-role="plan-add-via"]')
             rows = page.locator('[data-role="via"]')
             check("the + adds a stop row", rows.count(), 1)

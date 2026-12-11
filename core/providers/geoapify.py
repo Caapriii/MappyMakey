@@ -23,6 +23,10 @@ from .base import ProviderUnavailable, timed
 
 API_KEY_ENV = "GEOAPI_API_KEY"
 GEOCODE_URL = "https://api.geoapify.com/v1/geocode/search"
+# Autocomplete is a different endpoint from search: it is built for prefixes ("durb")
+# and bills as its own product, which is why it is only used where the driver is
+# typing and only after they have stopped.
+AUTOCOMPLETE_URL = "https://api.geoapify.com/v1/geocode/autocomplete"
 ROUTING_URL = "https://api.geoapify.com/v1/routing"
 TIMEOUT_S = (10, 45)
 COUNTRY_FILTER = "countrycode:za"
@@ -75,8 +79,46 @@ class GeoapifyPlacesProvider:
         return float(lat), float(lon)
 
     def suggest(self, text, limit=5, plan_id=None):
-        """No autocomplete wired up; the engine only needs submit-to-geocode."""
-        return []
+        """Autocomplete candidates for a half-typed place.
+
+        ``format=json`` rather than the default GeoJSON: the flat form already names
+        the place and carries its coordinates, so there is no geometry to unpick.
+        A blank or one-letter query returns [] without spending a call — the caller
+        is a keystroke handler, and "d" is not a search.
+        """
+        query = str(text or "").strip()
+        if len(query) < 2:
+            return []
+        response = timed(
+            self.name,
+            "suggest",
+            lambda: http.get(
+                AUTOCOMPLETE_URL,
+                params={
+                    "text": query,
+                    "filter": COUNTRY_FILTER,
+                    "limit": max(1, min(10, int(limit))),
+                    "format": "json",
+                    "apiKey": api_key(),
+                },
+                timeout=TIMEOUT_S,
+            ),
+            unit_kind="geocode",
+            plan_id=plan_id,
+        )
+        _raise(response, "Geoapify autocomplete")
+        found = []
+        for result in (response.json().get("results") or [])[:limit]:
+            name = str(result.get("formatted") or "").strip()
+            try:
+                lat = float(result["lat"])
+                lon = float(result["lon"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if not name:
+                continue
+            found.append({"name": name, "lat": lat, "lon": lon})
+        return found
 
 
 class GeoapifyRoutingProvider:

@@ -956,6 +956,38 @@
   }
 }
 
+/* Candidates under the destination field. It is a list of buttons, keyboard
+   reachable, and it sits above the rest of the form rather than pushing it: the
+   driver is looking at the field, not at the layout. */
+.mm-plan__suggestions {
+  list-style: none;
+  margin: -0.15rem 0 0;
+  padding: 0.2rem;
+  border: 1px solid var(--mm-border);
+  border-radius: var(--mm-radius);
+  background: var(--mm-surface-solid);
+}
+
+.mm-plan__suggestion {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.4rem 0.6rem;
+  border: 0;
+  border-radius: calc(var(--mm-radius) - 2px);
+  background: none;
+  color: var(--mm-text);
+  font: inherit;
+  font-size: 0.9rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mm-plan__suggestion:active,
+.mm-plan__suggestion:focus-visible {
+  background: rgba(255, 255, 255, 0.08);
+}
+
 .mm-plan__go {
   min-height: 48px;
   border: 0;

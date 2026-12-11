@@ -28,10 +28,12 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import plan_inputs  # noqa: E402
+import place_suggest  # noqa: E402
 import stop_view  # noqa: E402
 import suggestions  # noqa: E402
 import trip_planning  # noqa: E402
@@ -212,6 +214,22 @@ def finish_payload(token, frame_px=FRAME_PX):
     )
     payload["token"] = token
     return payload
+
+
+def places_payload(query):
+    """Autocomplete for a half-typed place name.
+
+    Deliberately cheap on a miss: no key, a query too short, or a provider that is
+    down all answer ``{"items": []}`` with ``available`` saying which — the island
+    then simply never shows a list, instead of showing an error under a field the
+    driver is still typing into.
+    """
+    text = unquote(str(query or "")).strip()
+    return {
+        "items": place_suggest.suggest(text),
+        "available": place_suggest.available(),
+        "query": text,
+    }
 
 
 def stop_payload(request, frame_px=FRAME_PX):
@@ -429,6 +447,8 @@ class Api(BaseHTTPRequestHandler):
         def work(_request):
             if path.startswith("/bootstrap"):
                 self._send(bootstrap_payload())
+            elif path.startswith("/places"):
+                self._send(places_payload(params.get("q", "")))
             elif path.startswith("/traffic"):
                 self._send(traffic_payload(params.get("token", "")))
             elif path.startswith("/plan/"):

@@ -16,6 +16,7 @@ from pathlib import Path
 import streamlit as st
 
 import plan_inputs
+import place_suggest
 import suggestions
 from map_view import render_map
 from page_model import build_map_payload
@@ -161,6 +162,30 @@ def _handle_suggestion_request(map_result, has_route):
     return True
 
 
+def _handle_place_query(map_result):
+    """Autocomplete on the page: one question, one rerun.
+
+    The island has already waited for the driver to stop typing, so a rerun here
+    costs one debounce, not one keystroke. Deduplicated on ``id:seq`` like every
+    other trigger, so a value left over from the previous rerun cannot ask twice.
+
+    Returns True when a question was answered (the caller reruns, and the answer
+    goes out in the payload).
+    """
+    request = getattr(map_result, "place_query", None)
+    if not isinstance(request, dict):
+        return False
+    request_key = f"{request.get('id')}:{request.get('seq')}"
+    if request_key == st.session_state.get(plan_inputs.LAST_SUGGEST_KEY):
+        return False
+    st.session_state[plan_inputs.LAST_SUGGEST_KEY] = request_key
+    st.session_state[plan_inputs.SUGGEST_KEY] = {
+        "seq": request.get("seq"),
+        "items": place_suggest.suggest(request.get("text")),
+    }
+    return True
+
+
 # The installed app's icon is the same file the manifest declares, so the browser
 # tab and the home screen cannot disagree about what this app looks like (ADR 0023).
 ICON_PATH = Path(__file__).resolve().parent / "static" / "icons" / "icon-192.png"
@@ -196,6 +221,9 @@ map_result = render_map(
         # The two things the assembly used to read from session state itself.
         selected_stop_id=selected_stop_id,
         suggestion=st.session_state.get(suggestions.RESULT_KEY),
+        # The answer to the last autocomplete question, if there is one. It carries
+        # the `seq` it answers so a slow call cannot overwrite a newer one.
+        suggestions=st.session_state.get(plan_inputs.SUGGEST_KEY),
     ),
     key="trip-map",
     height=map_height,
@@ -209,6 +237,10 @@ if _handle_plan_request(map_result):
 # A suggestion is not about the route at all: it is a note to the developer, and
 # it is answered by the next render (ADR 0021).
 if _handle_suggestion_request(map_result, bool(route)):
+    st.rerun()
+
+# Autocomplete: one question per pause in typing, answered by the next render.
+if _handle_place_query(map_result):
     st.rerun()
 
 # The route is on screen before its fuel plan is: the second half runs here,

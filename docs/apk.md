@@ -3,10 +3,9 @@
 The APK builds here. `android/app/build/outputs/apk/debug/app-debug.apk` (4.3 MB,
 `za.mappymakey.app`, targetSdk 34, minSdk 22) is assembled from the same bundle the
 Streamlit page renders, and `tools/apk_check.py` drives that bundle against the real
-API: 34/34 (mount, plan, token, sheet, the fuel half of the plan, adding a stop and
-planning through it, dragging two stops into order, a stop tap and its alternatives,
-drive, device fix, and every launch-box path: asking, aborting, pasting, a dead address
-and a wrong one).
+API: 37/37 (mount, plan, token, sheet, the fuel half of the plan, adding a stop and
+planning through it, dragging two stops into order, autocomplete end to end, a stop tap
+and its alternatives, drive, device fix, and every launch-box path).
 
 It has been installed and opened on a phone. Driving with it is untested — location
 permission behaviour, WebView `speechSynthesis` and readability at speed are still
@@ -90,10 +89,9 @@ destination adds one, holding a row wiggles the list and lets it be dragged — 
 route follows that order, including through a recalculation. Up to five; each one is a
 geocode, and the error names the stop that could not be found (`docs/adr/0035`).
 
-Autocomplete for the destination fields is **not** built yet. The provider interface has
-`suggest()`, but it is a no-op on ORS, which is the default places provider — so the
-dropdown would silently never appear. Wiring it means choosing a provider that bills per
-keystroke, plus a debounce and a cache; that is a decision, not a line of code.
+Autocomplete is **on**, three seconds after you stop typing — Geoapify, ≤3-char floor, a
+day-long cache per query, and submitting cancels a pending question so a late answer can
+never redraw the sheet over a plan (`docs/adr/0036`).
 
 
 

@@ -326,6 +326,7 @@ function drawPlan(instance, ui, plan) {
     return;
   }
   fillPlanFields(instance, ui, plan);
+  paintSuggestions(instance, ui, plan.suggestions);
   if (ui.planError) {
     const message = plan.error || "";
     ui.planError.textContent = message;
@@ -541,6 +542,109 @@ function installViaReorder(instance, ui) {
   window.addEventListener("pointercancel", finish);
 }
 
+// ---------------------------------------------------------------------------
+// Autocomplete for the destination.
+//
+// The driver types; the island waits for them to *stop* (three seconds of quiet),
+// and only then asks. That is the whole cost control: one call per pause, not one
+// per keystroke, and a shorter query than MIN_SUGGEST_CHARS never leaves the phone.
+// The answer arrives in the payload (`plan.suggestions`), so this works the same
+// over the component trigger as over HTTP.
+// ---------------------------------------------------------------------------
+const SUGGEST_IDLE_MS = 3000;
+const MIN_SUGGEST_CHARS = 3;
+
+function hideSuggestions(ui) {
+  if (!ui.planSuggestions) return;
+  ui.planSuggestions.hidden = true;
+  ui.planSuggestions.replaceChildren();
+}
+
+function installPlaceSuggest(instance, ui) {
+  if (!ui.planTo || ui.planTo.dataset.suggestWired === "true") return;
+  ui.planTo.dataset.suggestWired = "true";
+
+  let timer = null;
+  const cancel = () => {
+    if (timer != null) {
+      window.clearTimeout(timer);
+      timer = null;
+    }
+  };
+
+  // Submitting cancels a pending question. Without this, a timer set by the last
+  // keystroke fires after the plan is sent and redraws the sheet with a payload
+  // from before it — which is exactly the flicker that made a plan look lost.
+  instance.cancelPlaceQuery = cancel;
+
+  ui.planTo.addEventListener("input", () => {
+    // Typing invalidates whatever is on screen: an old list under a new query is
+    // worse than no list.
+    hideSuggestions(ui);
+    cancel();
+    const text = ui.planTo.value.trim();
+    if (text.length < MIN_SUGGEST_CHARS) return;
+    timer = window.setTimeout(() => {
+      timer = null;
+      instance.placeSeq = (instance.placeSeq || 0) + 1;
+      const setter = instance.setTriggerValue;
+      if (setter) {
+        setter("place_query", {
+          id: instance.planId,
+          seq: instance.placeSeq,
+          text,
+        });
+      }
+    }, SUGGEST_IDLE_MS);
+  });
+
+  // Leaving the field or submitting the form drops the list; tapping a suggestion
+  // is handled where the rows are built.
+  ui.planTo.addEventListener("blur", () => {
+    // A tap on a suggestion blurs the input first, so the click has to win.
+    window.setTimeout(() => hideSuggestions(ui), 150);
+  });
+  window.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") hideSuggestions(ui);
+  });
+}
+
+// Rendered from the payload. `seq` is what tells an answer to an old question from
+// the answer to the current one: a slow first call must not overwrite a fast second.
+function paintSuggestions(instance, ui, suggestions) {
+  if (!ui.planSuggestions) return;
+  const answer = suggestions || {};
+  if (!answer.items || !answer.items.length || answer.seq !== instance.placeSeq) {
+    hideSuggestions(ui);
+    return;
+  }
+  ui.planSuggestions.replaceChildren();
+  for (const item of answer.items) {
+    const row = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "mm-plan__suggestion";
+    button.setAttribute("role", "option");
+    // textContent, not innerHTML: this text comes from a geocoder.
+    button.textContent = String(item.name || "");
+    button.addEventListener("pointerdown", (event) => {
+      // pointerdown, not click: the input's blur fires first and would close the
+      // list before the click landed.
+      event.preventDefault();
+      if (ui.planTo) {
+        ui.planTo.value = String(item.name || "");
+        // The value is now the driver's choice, not something to be overwritten by
+        // the next echo of the payload.
+        instance.planDirty = true;
+      }
+      hideSuggestions(ui);
+    });
+    row.append(button);
+    ui.planSuggestions.append(row);
+  }
+  ui.planSuggestions.hidden = false;
+}
+
 function planRequest(instance, ui) {
   const text = (element) => (element ? element.value.trim() : "");
   const number = (element) => (element ? Number(element.value) : NaN);
@@ -565,6 +669,8 @@ function planRequest(instance, ui) {
   instance.planPending = true;
   instance.planDirty = false;
   instance.planSeq += 1;
+  hideSuggestions(ui);
+  if (instance.cancelPlaceQuery) instance.cancelPlaceQuery();
   if (ui.planError) ui.planError.hidden = true;
   if (ui.planGo) ui.planGo.dataset.busy = "true";
   if (ui.sheet) ui.sheet.dataset.busy = "true";

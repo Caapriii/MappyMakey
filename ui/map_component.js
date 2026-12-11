@@ -244,6 +244,7 @@ export default function (component) {
     planEconomyLabel: root.querySelector('[data-role="plan-economy-label"]'),
     planVias: root.querySelector('[data-role="plan-vias"]'),
     planAddVia: root.querySelector('[data-role="plan-add-via"]'),
+    planSuggestions: root.querySelector('[data-role="plan-suggestions"]'),
     planUnit: root.querySelector('[data-role="plan-unit"]'),
     planRadius: root.querySelector('[data-role="plan-radius"]'),
     planIncidents: root.querySelector('[data-role="plan-incidents"]'),
@@ -645,6 +646,8 @@ export default function (component) {
       if (ui.planAddVia) {
         ui.planAddVia.addEventListener("click", () => addVia(instance, ui));
       }
+      // Autocomplete: the island asks three seconds after the driver stops typing.
+      installPlaceSuggest(instance, ui);
       if (ui.planVias) {
         ui.planVias.addEventListener("input", (event) => {
           if (event.target.closest('[data-role="via-input"]')) {

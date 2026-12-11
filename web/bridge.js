@@ -229,6 +229,23 @@ async function trigger(name, value) {
       draw({ ...payload, suggestion: answer });
       return;
     }
+    if (name === "place_query") {
+      // Autocomplete. The island has already waited for the driver to stop typing;
+      // this is one request, and a miss is a miss — the sheet keeps working.
+      const text = String((value && value.text) || "");
+      const answer = await call(`/places?q=${encodeURIComponent(text)}`);
+      draw({
+        ...payload,
+        plan: {
+          ...(payload || {}).plan,
+          suggestions: {
+            seq: value && value.seq,
+            items: (answer && answer.items) || [],
+          },
+        },
+      });
+      return;
+    }
     if (name === "stop_click") {
       // A tap on a fuel stop. The open stop lives on the server, because that is also
       // where its alternatives come from (a provider call) — so opening one is a

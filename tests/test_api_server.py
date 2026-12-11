@@ -190,6 +190,31 @@ def test_a_raising_route_answers_json_instead_of_dropping_the_socket(monkeypatch
         httpd.shutdown()
 
 
+def test_autocomplete_answers_with_a_list_the_island_can_draw(monkeypatch):
+    """The URL carries the query, so the same text arrives here decoded."""
+    monkeypatch.setattr(
+        server.place_suggest,
+        "suggest",
+        lambda text: [{"name": f"{text} Central", "lat": -29.85, "lon": 31.02}],
+    )
+    monkeypatch.setattr(server.place_suggest, "available", lambda: True)
+    httpd, _ = server.in_thread(0)
+    try:
+        import json
+        import urllib.request
+
+        port = httpd.server_address[1]
+        with urllib.request.urlopen(
+            f"http://127.0.0.1:{port}/places?q=Port%20Elizabeth"
+        ) as response:
+            body = json.loads(response.read())
+    finally:
+        httpd.shutdown()
+    assert body["items"][0]["name"] == "Port Elizabeth Central"
+    assert body["query"] == "Port Elizabeth"
+    assert body["available"] is True
+
+
 def test_the_rate_limit_lands(monkeypatch):
     monkeypatch.setattr(server, "RATE_LIMIT", 2)
     server.CALLS.clear()

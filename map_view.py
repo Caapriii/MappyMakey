@@ -152,6 +152,10 @@ _MAP_HTML = """
                                     title="Add a stop">+</button>
                         </div>
                     </div>
+                    <!-- Candidates for a half-typed destination. Filled by the island
+                         from the payload, only after the driver stops typing. -->
+                    <ul class="mm-plan__suggestions" data-role="plan-suggestions"
+                        role="listbox" aria-label="Place suggestions" hidden></ul>
                 </div>
                 <p class="mm-plan__error" data-role="plan-error" hidden></p>
                 <details class="mm-plan__more" data-role="plan-more">
@@ -267,16 +271,26 @@ MAP_COMPONENT = st.components.v2.component(
 )
 
 
-def render_map(payload, key="trip-map", height=460, on_stop_click=None):
+def render_map(
+    payload,
+    key="trip-map",
+    height=460,
+    on_stop_click=None,
+    on_place_query=None,
+):
     """Mount the island and return its component state.
 
     ``on_stop_click`` receives no arguments: it exists to force a rerun when a
     fuel-stop marker is tapped, and the tapped id is read from the returned
-    trigger value.
+    trigger value. ``on_place_query`` is the same shape for the autocomplete field:
+    the island asks after the driver has stopped typing, and the answer comes back
+    in the payload.
     """
     callbacks = {}
     if on_stop_click is not None:
         callbacks["on_stop_click_change"] = on_stop_click
+    if on_place_query is not None:
+        callbacks["on_place_query_change"] = on_place_query
     data = dict(payload)
     data.setdefault("tiles", tiles_config())
     return MAP_COMPONENT(

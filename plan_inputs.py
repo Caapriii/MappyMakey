@@ -36,6 +36,9 @@ INPUTS_KEY = "plan-inputs"
 REQUEST_KEY = "plan-request"
 LAST_REQUEST_KEY = "last_plan_request"
 ERROR_KEY = "plan-error"
+# The answer to the last autocomplete question, waiting to be put in the payload.
+SUGGEST_KEY = "place-suggestions"
+LAST_SUGGEST_KEY = "last_place_query"
 
 DEFAULTS = {
     "start": "",
@@ -200,12 +203,16 @@ def stored_inputs(state):
     return PlanInputs(**DEFAULTS)
 
 
-def plan_payload(inputs, error=None):
+def plan_payload(inputs, error=None, suggestions=None):
     """The sheet's plan pane: what it should show, and any failure to report.
 
     Echoing the current inputs back is what makes the sheet an editor rather than
     a form you refill from scratch; ``error`` is how a rejected plan comes back
     (a geocode that found nothing, a provider that was down).
+
+    ``suggestions`` is the answer to the last autocomplete question, carrying the
+    ``seq`` it answers — the island matches on that rather than trusting arrival
+    order.
 
     ``economy`` is in ``unit`` — the sheet shows whichever unit was last chosen,
     so the number it gets back must be in that unit, not in km/L.
@@ -229,6 +236,7 @@ def plan_payload(inputs, error=None):
         "incidents": inputs.show_incidents,
         "avoid": inputs.avoid_blocked,
         "error": error,
+        **( {"suggestions": suggestions} if suggestions else {} ),
         # Shown where the setting is, not in a box elsewhere on the page.
         "range_km": round(inputs.tank_size * inputs.economy_km_per_l),
         "limits": {

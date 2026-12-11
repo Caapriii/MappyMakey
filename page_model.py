@@ -27,6 +27,7 @@ def build_map_payload(
     plan_error=None,
     selected_stop_id=None,
     suggestion=None,
+    suggestions=None,
 ):
     """Assemble the island's payload from the route, the open stop and the inputs.
 
@@ -67,7 +68,9 @@ def build_map_payload(
         ),
         radius_center=stop,
         sheet=sheet_model.trip_sheet(route),
-        plan=plan_inputs.plan_payload(inputs, error=plan_error),
+        plan=plan_inputs.plan_payload(
+            inputs, error=plan_error, suggestions=suggestions
+        ),
         # The answer to the last suggestion, if there is one: the island shows it
         # and then forgets it, because `seq` is what it matches on.
         suggestion=suggestion,
