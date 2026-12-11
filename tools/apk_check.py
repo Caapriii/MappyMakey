@@ -86,6 +86,61 @@ def run(executable=None):
             state = page.evaluate("() => !!document.querySelector('.mm-map')")
             check("the island mounts with no Streamlit", state, True)
 
+            # First launch asks which car, before anything else is usable. Fresh
+            # browser context, so this is a genuine first launch.
+            page.wait_for_selector('[data-role="car-form"]:not([hidden])')
+            check(
+                "first launch asks which car",
+                page.is_visible('[data-role="car-name"]'),
+                True,
+            )
+            page.fill('[data-role="car-name"]', "Bakkie")
+            page.fill('[data-role="car-tank"]', "60")
+            page.fill('[data-role="car-economy"]', "12")
+            page.click('[data-role="car-save"]')
+            stored_cars = page.evaluate(
+                "() => localStorage.getItem('mappyMakey.cars') || ''"
+            )
+            check("and keeps the car on the device", "Bakkie" in stored_cars, True)
+            check(
+                "the question closes once answered",
+                page.is_visible('[data-role="car-name"]'),
+                False,
+            )
+
+            # A second car, and switching between them: the selector is the switch.
+            # The picker lives in the fuel disclosure, so that has to be open.
+            page.evaluate(
+                "() => { const more = document.querySelector('.mm-plan__more');"
+                " if (more) more.open = true; }"
+            )
+            page.click('[data-role="car-add"]')
+            page.wait_for_selector('[data-role="car-form"]:not([hidden])')
+            page.fill('[data-role="car-name"]', "Runabout")
+            page.fill('[data-role="car-tank"]', "40")
+            page.fill('[data-role="car-economy"]', "16")
+            page.click('[data-role="car-save"]')
+            options = page.evaluate(
+                """() => [...document.querySelectorAll('[data-role="car-select"] option')]
+                         .map((option) => option.textContent)"""
+            )
+            check("a second car is one form away", len(options), 2)
+            page.select_option('[data-role="car-select"]', index=0)
+            tank_now = page.evaluate(
+                "() => (document.querySelector('[data-role=\"plan-tank\"]') || {}).value"
+            )
+            check("switching cars swaps the numbers", tank_now, "60")
+
+            # Everything the server is ever sent, so the privacy claim is checked
+            # rather than merely asserted.
+            plan_bodies = []
+            page.on(
+                "request",
+                lambda request: plan_bodies.append(request.post_data or "")
+                if request.method == "POST" and request.url.endswith("/plan")
+                else None,
+            )
+
             def field(role):
                 """The visible copy of a plan field.
 
@@ -139,6 +194,11 @@ def run(executable=None):
             check("a real plan arrives over HTTP", trip and trip["coordinates"] > 100, True)
             check("and it carries a token for the next call", bool(trip["token"]), True)
             check("the sheet is the trip's now", (trip["title"] or "").startswith("5"), True)
+            check(
+                "the car's name never leaves the device",
+                any("Bakkie" in body for body in plan_bodies),
+                False,
+            )
 
             # The fuel half is a second request, seconds after the road (ADR 0019).
             # Sampling before it lands is how "0 stops" looked like a plan, so this
@@ -175,6 +235,24 @@ def run(executable=None):
 
             open_editor()
 
+            # From offers suggestions too, and picking one stops the phone being the
+            # start — but until it is touched, "Current location" is what is sent.
+            page.fill('[data-role="plan-start"]', "joha")
+            page.wait_for_selector(
+                '[data-role="plan-suggestions"]:not([hidden])', timeout=45000
+            )
+            check(
+                "the from field offers suggestions too",
+                page.locator(".mm-plan__suggestion").count() > 0,
+                True,
+            )
+            page.locator(".mm-plan__suggestion").first.click()
+            page.wait_for_timeout(200)
+            from_value = page.evaluate(
+                "() => (document.querySelector('[data-role=\"plan-start\"]') || {}).value"
+            )
+            check("and picking one replaces Current location", from_value == "Current location", False)
+
             # Autocomplete: type three letters, stop, and the island asks once — then
             # the answer arrives through the payload like everything else.
             page.fill('[data-role="plan-to"]', "durb")
@@ -193,7 +271,7 @@ def run(executable=None):
             )
             check("tapping one fills the field", picked["value"], first_suggestion.strip())
             check("and closes the list", picked["open"], False)
-            # Back to the town the rest of this check plans to.
+
             page.fill('[data-role="plan-to"]', DESTINATION)
 
             page.click('[data-role="plan-add-via"]')

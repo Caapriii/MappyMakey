@@ -988,6 +988,83 @@
   background: rgba(255, 255, 255, 0.08);
 }
 
+/* The car row: a picker and one Add button, above the numbers it fills in. */
+.mm-plan__car {
+  display: flex;
+  align-items: stretch;
+  gap: 0.4rem;
+  margin-bottom: 0.5rem;
+}
+
+.mm-plan__car-pick {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 0.6rem;
+  border: 1px solid var(--mm-border);
+  border-radius: var(--mm-radius);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--mm-text);
+  font: inherit;
+  font-size: 16px;
+}
+
+.mm-plan__car-add {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 0 0.9rem;
+  border: 1px solid var(--mm-border);
+  border-radius: var(--mm-radius);
+  background: none;
+  color: var(--mm-accent);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* The first-launch question. Over the map, above the sheet, and it says where the
+   information goes — which is nowhere. */
+.mm-car {
+  position: absolute;
+  z-index: 6;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  width: min(24rem, calc(100vw - 2rem));
+  max-height: calc(100% - 2rem);
+  overflow-y: auto;
+  padding: 1rem;
+  border: 1px solid var(--mm-border);
+  border-radius: var(--mm-radius);
+  background: var(--mm-surface-solid);
+  color: var(--mm-text);
+}
+
+.mm-car__title {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.mm-car__note {
+  margin: 0;
+  color: var(--mm-text-dim);
+  font-size: var(--mm-font-small);
+}
+
+.mm-car__later {
+  min-height: 44px;
+  border: 0;
+  background: none;
+  color: var(--mm-text-dim);
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
 .mm-plan__go {
   min-height: 48px;
   border: 0;

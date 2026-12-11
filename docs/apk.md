@@ -3,9 +3,10 @@
 The APK builds here. `android/app/build/outputs/apk/debug/app-debug.apk` (4.3 MB,
 `za.mappymakey.app`, targetSdk 34, minSdk 22) is assembled from the same bundle the
 Streamlit page renders, and `tools/apk_check.py` drives that bundle against the real
-API: 37/37 (mount, plan, token, sheet, the fuel half of the plan, adding a stop and
-planning through it, dragging two stops into order, autocomplete end to end, a stop tap
-and its alternatives, drive, device fix, and every launch-box path).
+API: 45/45 (mount, first-launch car question, two cars and switching, the car's name
+never sent, plan, token, sheet, the fuel half, stops added/dragged/planned through,
+autocomplete on both place fields, a stop tap and its alternatives, drive, device fix,
+and every launch-box path).
 
 It has been installed and opened on a phone. Driving with it is untested — location
 permission behaviour, WebView `speechSynthesis` and readability at speed are still
@@ -82,7 +83,15 @@ what "reopening the app shows only the map" was.
 the box. A LAN address (`http://192.168.1.153:8912`) works too: `allowMixedContent` and
 `usesCleartextTraffic` are on for that, and a release build should tighten both.
 
-## The route it plans
+## Cars, on this device only
+
+First launch asks for a car — a name, a tank, an economy — and after that the plan pane
+offers a picker instead of retyping numbers. **None of it leaves the device**: the name,
+tank and economy live in `localStorage`, no API route accepts them, and the name never
+appears in a plan request (the app check fails if it does). Cars are therefore per phone
+and forgotten on reinstall — the price of the promise (`docs/adr/0037`).
+
+
 
 From, a list of stops, and To. Stops go in the order they are visited — "+" on the
 destination adds one, holding a row wiggles the list and lets it be dragged — and the

@@ -33,6 +33,7 @@ ISLAND_JS = (
     "pwa.js",
     "map_math.js",
     "map_layers.js",
+    "map_cars.js",
     "map_sheet.js",
     "map_feedback.js",
     "map_nav.js",
@@ -173,6 +174,15 @@ _MAP_HTML = """
                         </svg>
                         <span>Fuel &amp; options</span>
                     </summary>
+                    <!-- The car, not the numbers: a driver switches cars far more often
+                         than they change a tank size. The tank and economy below are the
+                         selected car's, and editing them edits that car. -->
+                    <div class="mm-plan__car">
+                        <select class="mm-plan__car-pick" data-role="car-select"
+                                aria-label="Car"></select>
+                        <button type="button" class="mm-plan__car-add"
+                                data-role="car-add" aria-label="Add a car">Add</button>
+                    </div>
                     <div class="mm-plan__grid">
                         <label class="mm-plan__field">
                             <span>Tank (L)</span>
@@ -228,6 +238,40 @@ _MAP_HTML = """
             </div>
             <div class="mm-sheet__rows" data-role="sheet-rows"></div>
         </section>
+
+        <!-- First launch: which car is this? Everything here is stored on this
+             device and never sent anywhere (map_cars.js, ADR 0037). -->
+        <form class="mm-car" data-role="car-form" hidden>
+            <h2 class="mm-car__title">Which car is this?</h2>
+            <p class="mm-car__note">
+                The name, tank and economy stay on this device. Nothing about your
+                car is sent to the server.
+            </p>
+            <label class="mm-plan__field">
+                <span>Name</span>
+                <input data-role="car-name" type="text" maxlength="40"
+                       autocomplete="off" placeholder="My car">
+            </label>
+            <label class="mm-plan__field">
+                <span>Tank (L)</span>
+                <input data-role="car-tank" type="number" inputmode="numeric"
+                       step="5">
+            </label>
+            <div class="mm-plan__row">
+                <label class="mm-plan__field">
+                    <span data-role="car-economy-label">Economy (km/L)</span>
+                    <input data-role="car-economy" type="number"
+                           inputmode="decimal" step="0.5">
+                </label>
+                <button class="mm-plan__unit" data-role="car-unit" type="button"
+                        aria-label="Switch fuel-economy units">km/L</button>
+            </div>
+            <p class="mm-plan__error" data-role="car-error" hidden></p>
+            <button class="mm-plan__go" data-role="car-save" type="submit">Save car</button>
+            <button class="mm-car__later" data-role="car-cancel" type="button">
+                Not now
+            </button>
+        </form>
     </div>
 """
 

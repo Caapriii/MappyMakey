@@ -245,6 +245,16 @@ export default function (component) {
     planVias: root.querySelector('[data-role="plan-vias"]'),
     planAddVia: root.querySelector('[data-role="plan-add-via"]'),
     planSuggestions: root.querySelector('[data-role="plan-suggestions"]'),
+    carSelect: root.querySelector('[data-role="car-select"]'),
+    carAdd: root.querySelector('[data-role="car-add"]'),
+    carForm: root.querySelector('[data-role="car-form"]'),
+    carName: root.querySelector('[data-role="car-name"]'),
+    carTank: root.querySelector('[data-role="car-tank"]'),
+    carEconomy: root.querySelector('[data-role="car-economy"]'),
+    carEconomyLabel: root.querySelector('[data-role="car-economy-label"]'),
+    carUnit: root.querySelector('[data-role="car-unit"]'),
+    carError: root.querySelector('[data-role="car-error"]'),
+    carCancel: root.querySelector('[data-role="car-cancel"]'),
     planUnit: root.querySelector('[data-role="plan-unit"]'),
     planRadius: root.querySelector('[data-role="plan-radius"]'),
     planIncidents: root.querySelector('[data-role="plan-incidents"]'),
@@ -622,6 +632,8 @@ export default function (component) {
       for (const field of [ui.planTank]) {
         if (!field) continue;
         field.addEventListener("input", () => paintPlanRange(instance, ui));
+        // The numbers belong to the selected car, so an edit here is an edit to it.
+        field.addEventListener("change", () => saveCarFromFields(instance, ui));
       }
       if (ui.planEconomy) {
         // One listener for the economy field, in the order that matters: the
@@ -635,6 +647,9 @@ export default function (component) {
           }
           paintPlanRange(instance, ui);
         });
+        ui.planEconomy.addEventListener("change", () =>
+          saveCarFromFields(instance, ui),
+        );
       }
       if (ui.planUnit) {
         ui.planUnit.addEventListener("click", () => toggleEconomyUnit(instance, ui));
@@ -648,6 +663,9 @@ export default function (component) {
       }
       // Autocomplete: the island asks three seconds after the driver stops typing.
       installPlaceSuggest(instance, ui);
+      // Cars: the first-launch question, and the picker that replaces retyping a
+      // tank size every trip. Stored on the device only.
+      installCars(instance, ui);
       if (ui.planVias) {
         ui.planVias.addEventListener("input", (event) => {
           if (event.target.closest('[data-role="via-input"]')) {

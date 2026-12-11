@@ -181,6 +181,8 @@ def _handle_place_query(map_result):
     st.session_state[plan_inputs.LAST_SUGGEST_KEY] = request_key
     st.session_state[plan_inputs.SUGGEST_KEY] = {
         "seq": request.get("seq"),
+        # Which field asked: the answer is drawn under it.
+        "field": request.get("field") or "to",
         "items": place_suggest.suggest(request.get("text")),
     }
     return True

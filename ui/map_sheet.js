@@ -215,13 +215,17 @@ function fillPlanFields(instance, ui, plan) {
   paintPlanStart(instance, ui, plan.start);
   if (ui.planTo) ui.planTo.value = plan.destination || "";
   renderVias(instance, ui, plan.waypoints);
-  if (ui.planTank) {
+  // With a car selected, the tank and economy belong to the car, and the payload's
+  // echo of the last plan must not overwrite them: switching cars then watching a
+  // stale number reappear is worse than not echoing at all.
+  const hasCar = Boolean(currentCar(instance));
+  if (ui.planTank && !hasCar) {
     const [low, high] = (plan.limits && plan.limits.tank) || [10, 200];
     ui.planTank.min = low;
     ui.planTank.max = high;
     ui.planTank.value = String(plan.tank);
   }
-  if (ui.planEconomy) {
+  if (ui.planEconomy && !hasCar) {
     const [low, high] = (plan.limits && plan.limits.economy) || [2, 40];
     ui.planEconomy.min = low;
     ui.planEconomy.max = high;
@@ -563,6 +567,7 @@ function hideSuggestions(ui) {
 function installPlaceSuggest(instance, ui) {
   if (!ui.planTo || ui.planTo.dataset.suggestWired === "true") return;
   ui.planTo.dataset.suggestWired = "true";
+  if (ui.planStart) ui.planStart.dataset.suggestWired = "true";
 
   let timer = null;
   const cancel = () => {
@@ -572,41 +577,58 @@ function installPlaceSuggest(instance, ui) {
     }
   };
 
+  // Both place fields ask the same way; which one asked travels with the question
+  // so the answer lands under the right field.
+  const watch = (field, name) => {
+    if (!field) return;
+    field.addEventListener("input", () => {
+      // Typing invalidates whatever is on screen: an old list under a new query is
+      // worse than no list.
+      hideSuggestions(ui);
+      cancel();
+      const text = field.value.trim();
+      if (text.length < MIN_SUGGEST_CHARS) return;
+      timer = window.setTimeout(() => {
+        timer = null;
+        instance.placeSeq = (instance.placeSeq || 0) + 1;
+        const setter = instance.setTriggerValue;
+        if (setter) {
+          setter("place_query", {
+            id: instance.planId,
+            seq: instance.placeSeq,
+            field: name,
+            text,
+          });
+        }
+      }, SUGGEST_IDLE_MS);
+    });
+  };
+  watch(ui.planStart, "start");
+  watch(ui.planTo, "to");
+
   // Submitting cancels a pending question. Without this, a timer set by the last
   // keystroke fires after the plan is sent and redraws the sheet with a payload
   // from before it — which is exactly the flicker that made a plan look lost.
   instance.cancelPlaceQuery = cancel;
 
-  ui.planTo.addEventListener("input", () => {
-    // Typing invalidates whatever is on screen: an old list under a new query is
-    // worse than no list.
-    hideSuggestions(ui);
-    cancel();
-    const text = ui.planTo.value.trim();
-    if (text.length < MIN_SUGGEST_CHARS) return;
-    timer = window.setTimeout(() => {
-      timer = null;
-      instance.placeSeq = (instance.placeSeq || 0) + 1;
-      const setter = instance.setTriggerValue;
-      if (setter) {
-        setter("place_query", {
-          id: instance.planId,
-          seq: instance.placeSeq,
-          text,
-        });
-      }
-    }, SUGGEST_IDLE_MS);
-  });
-
-  // Leaving the field or submitting the form drops the list; tapping a suggestion
-  // is handled where the rows are built.
-  ui.planTo.addEventListener("blur", () => {
-    // A tap on a suggestion blurs the input first, so the click has to win.
-    window.setTimeout(() => hideSuggestions(ui), 150);
-  });
+  for (const field of [ui.planStart, ui.planTo]) {
+    if (!field) continue;
+    field.addEventListener("blur", () => {
+      // A tap on a suggestion blurs the input first, so the click has to win.
+      window.setTimeout(() => hideSuggestions(ui), 150);
+    });
+  }
   window.addEventListener("keydown", (event) => {
     if (event.key === "Escape") hideSuggestions(ui);
   });
+}
+
+// Which element a suggestion belongs under: the field that asked, or the field
+// whose row is open if the payload predates the `field` key.
+function suggestionField(ui, answer) {
+  if (answer.field === "start") return ui.planStart;
+  if (answer.field === "to") return ui.planTo;
+  return ui.planTo;
 }
 
 // Rendered from the payload. `seq` is what tells an answer to an old question from
@@ -614,13 +636,21 @@ function installPlaceSuggest(instance, ui) {
 function paintSuggestions(instance, ui, suggestions) {
   if (!ui.planSuggestions) return;
   const answer = suggestions || {};
+  const target = suggestionField(ui, answer);
   if (!answer.items || !answer.items.length || answer.seq !== instance.placeSeq) {
     hideSuggestions(ui);
     return;
   }
+  // Move the list under the field that asked. One list, not one per field: there is
+  // only ever one answer on screen.
+  const row = target && target.closest(".mm-plan__field, .mm-plan__to");
+  const anchor = row ? row.closest(".mm-plan__field, .mm-plan__to") : null;
+  if (anchor && anchor.parentElement) {
+    anchor.after(ui.planSuggestions);
+  }
   ui.planSuggestions.replaceChildren();
   for (const item of answer.items) {
-    const row = document.createElement("li");
+    const entry = document.createElement("li");
     const button = document.createElement("button");
     button.type = "button";
     button.className = "mm-plan__suggestion";
@@ -631,16 +661,20 @@ function paintSuggestions(instance, ui, suggestions) {
       // pointerdown, not click: the input's blur fires first and would close the
       // list before the click landed.
       event.preventDefault();
-      if (ui.planTo) {
-        ui.planTo.value = String(item.name || "");
-        // The value is now the driver's choice, not something to be overwritten by
-        // the next echo of the payload.
+      if (target) {
+        target.value = String(item.name || "");
+        // A chosen place is the driver's own answer, not something to be
+        // overwritten by the next echo of the payload.
         instance.planDirty = true;
+        if (target === ui.planStart) {
+          // The start is now a place, not the phone: the fix stops being sent.
+          instance.startFix = null;
+        }
       }
       hideSuggestions(ui);
     });
-    row.append(button);
-    ui.planSuggestions.append(row);
+    entry.append(button);
+    ui.planSuggestions.append(entry);
   }
   ui.planSuggestions.hidden = false;
 }

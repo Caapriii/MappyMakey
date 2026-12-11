@@ -240,6 +240,7 @@ async function trigger(name, value) {
           ...(payload || {}).plan,
           suggestions: {
             seq: value && value.seq,
+            field: (value && value.field) || "to",
             items: (answer && answer.items) || [],
           },
         },
